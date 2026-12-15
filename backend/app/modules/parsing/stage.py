@@ -29,6 +29,7 @@ from sqlalchemy import delete, func, insert, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
+from app.modules.chunking.models import CodeChunk
 from app.modules.parsing.models import CodeSymbol, SymbolReference
 from app.modules.parsing.registry import AdapterRegistry
 from app.modules.parsing.types import ParseResult, ParseStatus
@@ -126,6 +127,10 @@ def store_results(session: Session, parses: list[FileParse]) -> None:
     file_ids = [p.file_id for p in parses]
     # Re-parse = replace. References first is not required (FK cascades),
     # but file-level references (source NULL) are only reachable by file_id.
+    # Chunks are derived from symbols: drop them in the same transaction and
+    # reset chunker_version, so the chunking stage rebuilds them from the new
+    # symbols (never a mix of old chunks and new symbols).
+    session.execute(delete(CodeChunk).where(CodeChunk.file_id.in_(file_ids)))
     session.execute(delete(SymbolReference).where(SymbolReference.file_id.in_(file_ids)))
     session.execute(delete(CodeSymbol).where(CodeSymbol.file_id.in_(file_ids)))
 
@@ -187,6 +192,7 @@ def store_results(session: Session, parses: list[FileParse]) -> None:
                 "id": p.file_id,
                 "parse_status": p.result.status.value,
                 "parser_version": p.parser_version,
+                "chunker_version": None,
             }
             for p in parses
         ],
@@ -210,14 +216,15 @@ def _reserve_ids(session: Session, count: int) -> list[int]:
 def version_parse_stats(session: Session, version_id: Any) -> dict[str, Any]:
     """Summary for repository_versions.stats["parsing"], computed from the
     version's files (so reused files are counted, not only newly parsed ones)."""
-    by_status = dict(
-        session.execute(
-            select(File.parse_status, func.count())
-            .join(VersionFile, VersionFile.file_id == File.id)
-            .where(VersionFile.version_id == version_id, File.parse_status.is_not(None))
-            .group_by(File.parse_status)
-        ).tuples()
-    )
+    rows = session.execute(
+        select(File.parse_status, func.count())
+        .join(VersionFile, VersionFile.file_id == File.id)
+        .where(VersionFile.version_id == version_id, File.parse_status.is_not(None))
+        .group_by(File.parse_status)
+    ).all()
+    # Not dict(result): a Result has .keys() (its column names), so dict()
+    # treats it as a mapping and fails. Build the dict from the rows instead.
+    by_status = {status: count for status, count in rows}
     symbols = session.scalar(
         select(func.count())
         .select_from(CodeSymbol)
