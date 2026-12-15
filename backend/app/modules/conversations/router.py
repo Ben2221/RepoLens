@@ -109,6 +109,7 @@ async def list_messages(
 
 @router.post(
     "/{conversation_id}/messages",
+    status_code=status.HTTP_200_OK,  # explicit: FastAPI cannot infer it from AnswerResponse
     response_class=AnswerResponse,
     responses={
         200: {

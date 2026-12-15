@@ -1,0 +1,145 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource/ibm-plex-mono";
+
+/* One rule for colour: yellow means evidence. Citation marks in an answer and the
+   cited lines in the code share it, and nothing else uses it. */
+:root {
+  color-scheme: light dark;
+}
+
+@theme {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --color-ground: light-dark(#ffffff, #15171a);
+  --color-raised: light-dark(#f4f5f6, #1e2125);
+  --color-line: light-dark(#dcdfe3, #33383e);
+  --color-ink: light-dark(#17191c, #eceef0);
+  --color-muted: light-dark(#5a616b, #a0a7b1);
+  --color-evidence: light-dark(#ffe477, #5c4a00);
+  --color-evidence-line: light-dark(#fff4c2, #3a310b);
+  --color-danger: light-dark(#b3261e, #ff9a91);
+  --color-ok: light-dark(#1b7040, #7fd3a0);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-ground text-ink font-sans text-[15px] leading-normal;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+@layer components {
+  .field {
+    @apply border-line bg-ground placeholder:text-muted min-h-10 w-full rounded-md border px-3 py-2 text-base sm:text-[15px];
+  }
+  .button {
+    @apply border-line bg-ground hover:bg-raised inline-flex min-h-10 items-center justify-center gap-2 rounded-md border px-4 font-medium whitespace-nowrap disabled:opacity-50;
+  }
+  .button-primary {
+    @apply border-ink bg-ink text-ground hover:bg-ink hover:opacity-90;
+  }
+  .button-small {
+    @apply min-h-8 px-3 text-sm;
+  }
+
+  /* Answers (Markdown) */
+  .prose-answer {
+    @apply leading-relaxed;
+    > * + * {
+      @apply mt-3;
+    }
+    h1,
+    h2,
+    h3,
+    h4 {
+      @apply mt-5 text-base font-semibold;
+    }
+    ul {
+      @apply list-disc pl-5;
+    }
+    ol {
+      @apply list-decimal pl-5;
+    }
+    li + li {
+      @apply mt-1;
+    }
+    a:not(.cite) {
+      @apply underline underline-offset-2;
+    }
+    :not(pre) > code {
+      @apply bg-raised rounded px-1 py-0.5 font-mono text-[0.9em] wrap-anywhere;
+    }
+    pre {
+      @apply border-line bg-raised overflow-x-auto rounded-md border p-3 font-mono text-[13px] leading-5;
+    }
+    table {
+      @apply block overflow-x-auto text-sm;
+    }
+    th,
+    td {
+      @apply border-line border px-2 py-1 text-left;
+    }
+    blockquote {
+      @apply text-muted border-line border-l-2 pl-3;
+    }
+  }
+
+  /* Syntax colours (highlight.js class names) */
+  .hljs-comment,
+  .hljs-quote,
+  .hljs-meta {
+    color: light-dark(#68707a, #939ba5);
+  }
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-literal,
+  .hljs-tag,
+  .hljs-name {
+    color: light-dark(#8b2a6b, #f09bd0);
+  }
+  .hljs-string,
+  .hljs-regexp,
+  .hljs-symbol,
+  .hljs-addition {
+    color: light-dark(#1f6b3a, #93d6a6);
+  }
+  .hljs-title,
+  .hljs-section,
+  .hljs-attribute,
+  .hljs-selector-class {
+    color: light-dark(#1a4fa3, #94bdff);
+  }
+  .hljs-number,
+  .hljs-type,
+  .hljs-built_in,
+  .hljs-attr,
+  .hljs-variable,
+  .hljs-deletion {
+    color: light-dark(#94430b, #f2b184);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

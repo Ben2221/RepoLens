@@ -8,7 +8,9 @@
 | Integration | pytest against real Postgres + pgvector and Redis (`@pytest.mark.integration`) | CI service containers; locally with `docker compose up -d db redis` |
 | Property-based | Hypothesis (chunker invariants, RRF) | From Phase 4 |
 | Contract | Recorded GitHub responses (respx) | From Phase 2 |
-| End-to-end | Playwright | From Phase 7 |
+| Frontend unit | Vitest, Testing Library (jsdom) | Locally and CI |
+| Browser, mocked | Playwright: the built app against `frontend/e2e/mock-api.ts` | Locally and CI |
+| Browser, full stack | Playwright against the running `docker-compose.yml` stack | CI |
 | Performance | Locust/k6 + ingestion timing harness | Phase 10 |
 | AI evaluation | `backend/eval/`: P@K, R@K, MRR, citation correctness, faithfulness | From Phase 5 |
 
@@ -58,6 +60,8 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | ruff, ruff format, mypy --strict (`app` + `eval`) | Pass |
 | Migration SQL vs model DDL (0002-0006) | 0002-0005 compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK. 0006: generated-column expression and GIN index compared against the compiled model DDL; `alembic check` runs in CI |
 | Phase 5 against Postgres | All 68 integration tests green in CI (run 49477092524, commit `eb2395d`) |
+| Phase 7, local | Backend: 319 unit tests, ruff, mypy. Frontend: 23 unit tests, 15 mocked browser tests (Chrome), types, lint, build. All mocked browser tests that existed then (14) also passed once under the production Content-Security-Policy |
+| Phase 7, Docker images and full-stack browser test | **Not yet run**: needs Docker, so CI only |
 | Phase 6 | 318 unit and 83 integration tests green in CI (run 49481823275, commit `7ac089b`); no model/migration drift |
 | Benchmark dataset | All 46 targets of `fastapi-0.140.0.json` resolve to symbols when the 0.140.0 source is parsed with our adapters (offline check) |
 | Celery app | Imports without a broker; 3 tasks registered; acks_late, prefetch=1, beat schedule verified |
@@ -76,6 +80,22 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
   answer; orphaned answers; token budget; tenant isolation. The model is scripted.
 * **Not covered:** no live Claude call has been made, and **answer quality has not been measured**. That
   needs a real model and a faithfulness evaluation (Phase 10).
+
+## Web app (Phase 7)
+
+* **Unit:** session handling (one refresh for many failing requests, retry, sign-out), reading the
+  answer stream whatever way it is cut, line ranges and the file tree, rendering hostile answers.
+* **Browser, mocked:** every user journey, plus what is hard to cause in the real API: slow, stopped,
+  failed and refused answers, an expired token, following a growing answer, no request to other
+  servers, phone width. The mock's responses are typed by the generated API types, so it cannot drift
+  from the schema unnoticed; its *behaviour* is still an imitation.
+* **Browser, full stack:** nginx, API, Postgres, Redis and the pipeline are real, the model is the fake
+  one. Checks search, an answer with citations, reload, delete, the security headers and that a new
+  user sees nothing of others.
+* `tests/unit/test_openapi.py` (backend): the schema can be generated. It could not after Phase 6,
+  which also broke `/docs`; no test had asked for it.
+* **Not covered:** connecting a real GitHub repository through the worker from the browser; browsers
+  other than Chromium; screen readers.
 
 ## Retrieval benchmark
 

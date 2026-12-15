@@ -66,6 +66,28 @@ backend/app/
 Feature modules are added phase by phase: `auth`, `repositories`, `jobs`, `ingestion`, `parsing`,
 `chunking`, `embeddings`, `retrieval`, `rag`, `conversations`, `graph`.
 
+## Frontend layout
+
+```
+frontend/src/
+  app.tsx            routes, sign-in guard, clean-up on sign-out
+  api/               client.ts (session, errors), answers.ts (running answers), queries.ts (TanStack
+                     Query hooks), schema.d.ts (generated from the API's OpenAPI schema)
+  pages/             one file per page
+  components/, lib/  shared parts, pure functions
+```
+
+* **One origin.** The browser only talks to the server that delivered the app; `/api` is forwarded by
+  Vite in development and by nginx in the container. The `SameSite=Strict` cookie works and no CORS
+  request is made.
+* **The URL is the state:** search words, filters, open file, marked lines and commit are in the URL, so
+  reload, back and sharing a link with oneself work.
+* **Server data lives in TanStack Query**, with one exception: a running answer is kept in a small store
+  outside React (ADR-037).
+* **A citation opens the file at the commit the answer was based on**, not at the newest one, so that
+  the marked lines are the ones the model saw.
+* **Yellow means evidence.** The accent colour is used only for citations and cited lines.
+
 ## Cross-cutting concerns (implemented in Phase 0)
 
 | Concern | Implementation | Why |

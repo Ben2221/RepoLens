@@ -90,12 +90,18 @@ class Report:
 # --- Indexing -------------------------------------------------------------------------
 
 
-def ingest(settings: Settings, sf: sessionmaker[Session], source: LocalSource) -> uuid.UUID:
+def ingest(
+    settings: Settings,
+    sf: sessionmaker[Session],
+    source: LocalSource,
+    *,
+    email: str = EVAL_EMAIL,
+) -> uuid.UUID:
     """Index ``source`` through the real pipeline; return the active version id."""
     with sf() as s:
-        user = s.scalar(select(User).where(User.email == EVAL_EMAIL))
+        user = s.scalar(select(User).where(User.email == email))
         if user is None:
-            user = User(email=EVAL_EMAIL, password_hash="!")  # noqa: S106 - "!" matches no password
+            user = User(email=email, password_hash="!")  # noqa: S106 - "!" matches no password
             s.add(user)
             s.flush()
         repo = s.scalar(

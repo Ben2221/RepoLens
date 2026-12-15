@@ -1,6 +1,6 @@
 # Local development stack.
 #   docker compose up -d db redis       -> infrastructure only (run the API on the host)
-#   docker compose up --build           -> everything, migrations applied automatically
+#   docker compose up --build           -> everything, open http://localhost:8080
 name: repolens
 
 services:
@@ -51,7 +51,10 @@ services:
       # Taken from the shell or ./.env; "fake" needs no key.
       REPOLENS_LLM_PROVIDER: ${REPOLENS_LLM_PROVIDER:-fake}
       REPOLENS_ANTHROPIC_API_KEY: ${REPOLENS_ANTHROPIC_API_KEY:-}
-    ports: ["8000:8000"]
+      # Believe X-Forwarded-For from any sender: inside this network that is only "web",
+      # which overwrites it. For the same reason the port is open to this machine only.
+      FORWARDED_ALLOW_IPS: "*"
+    ports: ["127.0.0.1:8000:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -71,6 +74,11 @@ services:
     environment: *backend-env
     depends_on:
       redis: { condition: service_healthy }
+
+  web:
+    build: ./frontend
+    ports: ["8080:8080"]
+    depends_on: [api]
 
 volumes:
   pgdata:

@@ -102,7 +102,18 @@ Accepted trade-offs (revisit later):
 | Cross-tenant access | Conversations are looked up by `user_id` (others get 404); the search uses the version pinned after an ownership check | `ConversationService` |
 | Provider error details leaking | Clients get a stable code; provider messages are neither returned nor logged (they can echo the prompt) | `llm.py` |
 | Data sent to third parties | With `anthropic`, the question, recent turns and retrieved code of public repositories go to Anthropic. The default `fake` provider sends nothing. Revisit before private repositories (Phase 11) | by design |
-| Unsafe Markdown in answers | Answers are untrusted text. The API returns them unchanged; the frontend must sanitise them, including images and links, which could carry data out (Phase 7) | open |
+| Unsafe Markdown in answers | Answers are untrusted text. The API returns them unchanged; the web app renders them under the rules of Phase 7 below | `components/answer.tsx` |
+
+## Implemented (Phase 7: web app)
+
+| Threat | Control | Where |
+|---|---|---|
+| Script injection through answers or repository code | Answers are parsed to React elements; raw HTML is shown as text; code is highlighted to a tree of elements, never to an HTML string; lint forbids `dangerouslySetInnerHTML` | `components/answer.tsx`, `lib/highlight.ts` |
+| An injected answer sends data out | Pictures are not rendered (they would load without a click); links only `http(s)`, opened without referrer. A link that the user clicks can still carry data | `components/answer.tsx` |
+| Anything that gets past these rules | Content-Security-Policy: scripts, styles, pictures, fonts and connections only from the app's own origin; no framing | `frontend/nginx.conf` |
+| Token theft by a script | Access token only in memory, refresh token only in the HttpOnly cookie; nothing in `localStorage`. A script running in the page could still act as the user while it is open | `api/client.ts` |
+| A previous user's data after sign-out | Cached data and running answers are dropped; other tabs are signed out too | `app.tsx` |
+| Faked client address against the per-IP limits | nginx overwrites `X-Forwarded-For`; Compose publishes the API port on this machine only | `nginx.conf`, `docker-compose.yml` |
 
 ## Planned
 

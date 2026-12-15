@@ -4,7 +4,8 @@ AI-powered repository intelligence: connect a GitHub repository and ask question
 architecture, data flow and dependencies. Every answer is grounded in the actual code, with file
 paths and line references.
 
-> **Status:** Phases 0-6 (through questions and answers) done and verified in CI.
+> **Status:** Phases 0-6 (through questions and answers) done and verified in CI; the web app
+> (Phase 7) is written and passes its local tests.
 > Answer quality with a real model has not been measured yet.
 > See [docs/ROADMAP.md](docs/ROADMAP.md).
 > Features listed below are *planned* unless marked done; nothing is claimed to work until it is tested.
@@ -20,7 +21,7 @@ paths and line references.
 | Structural chunking + embeddings in pgvector (fake/OpenAI/Voyage providers, dedupe, per-model HNSW) | Done (Phase 4) |
 | Hybrid code search: vector + full-text + symbol trigram, fused with RRF; filters; benchmark harness on FastAPI | Done (Phase 5) |
 | Source-grounded Q&A: streamed answers, server-validated citations, saved conversations; offline fake model by default, Claude API optional | Done (Phase 6) |
-| React frontend | Planned (Phase 7) |
+| Web app: sign-in, repositories, file explorer, search, streamed chat whose citations open the marked lines | Written (Phase 7), full-stack test in CI pending |
 | Incremental re-indexing | Planned (Phase 8) |
 | Dependency / call graph explorer | Planned (Phase 9) |
 
@@ -57,7 +58,20 @@ uv run alembic upgrade head
 uv run uvicorn app.main:app --reload   # http://localhost:8000/docs
 ```
 
-Or the whole stack: `docker compose up --build`.
+In a second terminal, the web app (needs Node 22+):
+
+```bash
+cd frontend
+npm ci
+npm run dev                            # http://localhost:5173
+```
+
+Or the whole stack, including the worker that indexes repositories:
+`docker compose up --build`, then open http://localhost:8080.
+
+**No Docker?** The web app also runs against a small mock API with canned answers: run
+`node e2e/mock-api.ts` and `npm run dev` in `frontend/` (two terminals), and sign in with
+`demo@example.com` / `correct horse battery`.
 
 ## Configuration
 
@@ -79,6 +93,10 @@ cd backend
 uv run pytest                          # unit tests; integration tests skip without a DB
 REPOLENS_TEST_DATABASE_URL=postgresql+asyncpg://repolens:repolens@localhost:5432/repolens_test \
   uv run pytest -m integration
+
+cd ../frontend
+npm test                               # unit tests
+npm run e2e                            # browser tests against the mock API
 ```
 
 See [docs/TESTING.md](docs/TESTING.md). Retrieval quality is measured by a benchmark
@@ -93,4 +111,4 @@ See [docs/TESTING.md](docs/TESTING.md). Retrieval quality is measured by a bench
 
 ## Screenshots and deployment
 
-Added once the frontend (Phase 7) and deployment (Phase 11) exist.
+Added with the deployment (Phase 11).

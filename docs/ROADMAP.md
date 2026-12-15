@@ -6,12 +6,12 @@ Each phase ends with: tests passing, docs updated, summary, and approval before 
 |---|---|---|---|---|
 | 0 | Foundation | Monorepo, compose (pgvector, redis), config, logging, errors, health, Alembic baseline, CI, docs | Yes | **Done**; verified in CI |
 | 1 | Auth | Users, argon2id, JWT + refresh rotation, `current_user`, rate limiting | Yes | **Done**; verified in CI |
-| 2 | Repos + ingestion | GitHub client, job state machine, Celery, safe fetch/extract, filters, content-addressed files | Yes | **Done**; verified in CI. SSE progress moved to Phase 7 (polling `GET /jobs/{id}` meanwhile). |
+| 2 | Repos + ingestion | GitHub client, job state machine, Celery, safe fetch/extract, filters, content-addressed files | Yes | **Done**; verified in CI. Progress is polled, not streamed (ADR-036). |
 | 3 | Parsing | Adapter protocol; Python, then JS/TS, Java, C++; symbols, imports, call sites | Yes | **Done**; verified in CI |
 | 4 | Chunking + embeddings | Structural chunker, token-aware splitting, dedupe, providers (2 real + fake), HNSW | Yes | **Done**; verified in CI. Real providers tested against mocked HTTP only (no API keys yet). |
 | 5 | Retrieval + eval v1 | Vector, FTS, trigram, RRF hybrid, filters, search API, benchmark dataset, comparison | Yes | **Done**; verified in CI, two benchmark runs recorded in TESTING.md. Benchmark uses the fake embedder until an API key is configured. Open: natural-language ranking (held-out MRR@10 0.302). |
 | 6 | RAG Q&A | Prompt registry, context packing, validated citations, streaming, conversations | Yes | **Done**; verified in CI. Claude tested against mocked HTTP only: answer quality not measured yet (Phase 10). |
-| 7 | Frontend MVP | Auth, dashboard, explorer, search, chat with citations, Playwright | Yes | |
+| 7 | Frontend MVP | Auth, dashboard, explorer, search, chat with citations, Playwright | Yes | Written; unit and mocked browser tests pass locally. Container build and full-stack browser test: waiting for CI. |
 | 8 | Incremental indexing | Sync, hash diff, reuse, re-resolution, GC, concurrency tests | Yes | |
 | 9 | Graph | Resolution, `resolved_edges`, recursive CTE traversal, impact, explorer UI | Post-MVP | |
 | 10 | Eval v2 + performance | Reranking, faithfulness, load tests, documented results | Post-MVP | |

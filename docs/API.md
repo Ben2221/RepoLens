@@ -82,7 +82,7 @@ All require `Authorization: Bearer`. Another user's repository or job is a `404`
 
 Job lifecycle: `queued -> running -> succeeded | failed`. Transient failures (GitHub 5xx,
 rate limits, network) return to `queued` with backoff; `error_code` shows the last error.
-Clients poll `GET /jobs/{id}` (SSE streaming is planned with the frontend, Phase 7).
+Clients poll `GET /jobs/{id}`, or the repository, whose `latest_job` is the same (ADR-036).
 
 `skip_reason` values: `binary`, `too_large`, `generated`, `non_utf8`, `excluded`, `file_limit`.
 
@@ -221,5 +221,4 @@ answers are used as context for later questions.
 
 | Method | Path | Phase |
 |---|---|---|
-| GET | `/api/v1/jobs/{id}/events` (SSE) | 7 |
 | GET | `/api/v1/repositories/{id}/graph/symbols/{sid}`, `/graph/modules`, `/graph/impact/{sid}` | 9 |

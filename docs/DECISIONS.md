@@ -327,3 +327,38 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   model's hidden thinking.
 * **Alternatives:** a local model (nothing leaves the machine and no per-token cost, but needs suitable
   hardware and is usually weaker); it would be a third implementation of the same interface.
+
+## ADR-034: Access token in memory, one refresh at a time (Phase 7)
+
+* **Decision:** The web app keeps the access token in a variable. After a reload it gets a new one
+  through the HttpOnly refresh cookie. Refreshes are serialised: one per tab, and across tabs with the
+  Web Locks API.
+* **Why:** Nothing that a script could copy is stored for later. Refresh tokens rotate and the API treats
+  a reused one as theft, so two parallel refreshes would sign the user out.
+* **Alternatives:** `localStorage` (simpler, but a stolen token outlives the page); a cookie for the
+  access token too (then every endpoint needs CSRF protection).
+* **Consequences:** Every page load starts with one refresh request. Browsers without Web Locks can, rarely,
+  sign out when two tabs refresh at the same moment.
+
+## ADR-035: API types are generated and committed (Phase 7)
+
+* **Decision:** `backend/scripts/export_openapi.py` writes `frontend/openapi.json`; `openapi-typescript`
+  turns it into `schema.d.ts`. Both are in git; CI regenerates and compares them.
+* **Why:** A changed response breaks the frontend's type check instead of the running app. API changes are
+  visible in the diff, and building the frontend needs no Python.
+* **Alternatives:** hand-written types (drift); a generated client (more code than the few calls need).
+
+## ADR-036: Indexing progress is polled (Phase 7)
+
+* **Decision:** The app asks every 2 s while a job runs. The planned `GET /jobs/{id}/events` is dropped.
+* **Why:** Progress changes every few seconds and is written to Postgres by the worker. Streaming would
+  need either the API polling the database on the client's behalf or a Redis channel, and one open
+  connection per viewer, to show the same bar about a second earlier.
+* **When to revisit:** many people watching jobs, or progress that has to be immediate.
+
+## ADR-037: A running answer lives outside React (Phase 7)
+
+* **Decision:** The stream is read by a module-level store; components subscribe to it.
+* **Why:** Leaving the chat page must not stop an answer: the API stops the model when the client
+  disconnects. The store also keeps the fast updates away from the query cache.
+* **Consequences:** Reloading the page still stops the answer; the part written so far is saved.
