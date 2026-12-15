@@ -112,7 +112,7 @@ class Project:
         assert r.status_code == 202, r.text
         assert run_ingestion_job(self.queue.enqueued[-1], self.deps).status == "succeeded"
 
-    async def get(self, path: str, status: int = 200, **params: Any) -> dict[str, Any]:
+    async def get(self, path: str, status: int = 200, /, **params: Any) -> dict[str, Any]:
         r = await self.client.get(
             f"{API}/repositories/{self.id}/graph/{path}", params=params, headers=self.headers
         )

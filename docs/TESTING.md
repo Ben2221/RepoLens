@@ -67,7 +67,7 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | Phase 8, local | 319 backend unit tests, ruff, mypy; 24 frontend unit and 16 mocked browser tests |
 | Phase 8, CI | All four jobs green (run 49491019080): 319 unit, 95 integration, 16 mocked browser tests, 2 against the running stack |
 | Phase 9, local | 350 backend unit tests, ruff, mypy; 29 frontend unit and 18 mocked browser tests. The queries were only compiled, not run |
-| Phase 9, integration | **Not yet run** (12 new tests in `test_graph.py`, migration 0009): need Postgres, so CI only |
+| Phase 9, CI | Run 49498369560: unit, mocked browser and full-stack jobs green; 106 of 107 integration tests passed. `test_folder_graph` failed on a bug in its own test helper (fixed, waiting for the next run), so the model/migration drift check did not run |
 | Phase 7, local | Backend: 319 unit tests, ruff, mypy. Frontend: 23 unit tests, 15 mocked browser tests (Chrome), types, lint, build. All mocked browser tests that existed then (14) also passed once under the production Content-Security-Policy |
 | Phase 7, CI | All four jobs green (run 49488640067): 319 unit, 83 integration, 15 mocked browser tests, both Docker images, 2 browser tests against the running stack |
 | Phase 6 | 318 unit and 83 integration tests green in CI (run 49481823275, commit `7ac089b`); no model/migration drift |
