@@ -29,7 +29,6 @@ from sqlalchemy import delete, func, insert, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.modules.chunking.models import CodeChunk
 from app.modules.parsing.models import CodeSymbol, SymbolReference
 from app.modules.parsing.registry import AdapterRegistry
 from app.modules.parsing.types import ParseResult, ParseStatus
@@ -127,10 +126,11 @@ def store_results(session: Session, parses: list[FileParse]) -> None:
     file_ids = [p.file_id for p in parses]
     # Re-parse = replace. References first is not required (FK cascades),
     # but file-level references (source NULL) are only reachable by file_id.
-    # Chunks are derived from symbols: drop them in the same transaction and
-    # reset chunker_version, so the chunking stage rebuilds them from the new
-    # symbols (never a mix of old chunks and new symbols).
-    session.execute(delete(CodeChunk).where(CodeChunk.file_id.in_(file_ids)))
+    # Chunks are derived from symbols, but are NOT deleted here: deleting
+    # them would cascade away their embeddings, and an unchanged chunk would
+    # then be paid for again. chunker_version is reset instead (below), and
+    # the chunking stage diffs old against new chunks by content hash. Until
+    # then, chunk.symbol_id is NULL (ON DELETE SET NULL) for this file.
     session.execute(delete(SymbolReference).where(SymbolReference.file_id.in_(file_ids)))
     session.execute(delete(CodeSymbol).where(CodeSymbol.file_id.in_(file_ids)))
 

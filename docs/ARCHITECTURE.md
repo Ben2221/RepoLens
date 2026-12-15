@@ -131,7 +131,8 @@ files of version V where language is supported AND parser_version IS DISTINCT FR
 ### Chunking and embedding (Phase 4, implemented)
 
 ```
-parse (Phase 3) -> chunk files whose chunker_version is outdated (batches of 100, replace per file)
+parse (Phase 3) -> chunk files whose chunker_version is outdated (batches of 100; diff old vs new
+                   chunks by content_hash: unchanged rows and their vectors are kept)
                -> embed chunks of the version that have no vector for the active model:
                     batch of 256 chunks -> look up vectors by content_hash (dedupe)
                     -> provider calls for the rest (<= 64 inputs / 50k est. tokens per request,

@@ -6,13 +6,17 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
+from typing import Any
 
 import httpx
 import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
+import app.modules.chunking.stage as chunk_stage
 from app.modules.auth.models import User
+from app.modules.chunking.chunker import ChunkResult
+from app.modules.chunking.chunker import chunk_file as real_chunk_file
 from app.modules.chunking.models import CodeChunk
 from app.modules.embeddings.models import ChunkEmbedding, EmbeddingModel
 from app.modules.embeddings.providers import (
@@ -244,27 +248,71 @@ def test_identical_content_in_another_repository_costs_no_provider_call(
     assert version_stats(sync_session_factory, fork)["embedding"]["missing"] == 0
 
 
-def test_parser_upgrade_rechunks_but_reuses_vectors(
+def test_parser_upgrade_keeps_unchanged_chunks_and_their_vectors(
     deps: IngestionDeps,
     sync_session_factory: sessionmaker[Session],
     fake_github: FakeGitHub,
     provider: CountingFake,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Regression (first CI run): re-parsing used to delete chunks, cascading
+    away their vectors, so every parser upgrade re-embedded the repository."""
     repo_id = make_repo(sync_session_factory, fake_github, "octo/demo", 1)
     run_job(sync_session_factory, deps, repo_id)
     with sync_session_factory() as s:
         before = chunk_ids(s, "app/auth.py")
+        old_symbols = set(s.scalars(select(CodeChunk.symbol_id).where(CodeChunk.id.in_(before))))
     provider.texts.clear()
 
     python = deps.parsers.for_file("python", "x.py")
     assert python is not None
     monkeypatch.setattr(python, "version", 2)
     assert run_job(sync_session_factory, deps, repo_id) == "succeeded"
+
+    assert provider.texts == []  # same texts -> no provider cost
+    with sync_session_factory() as s:
+        assert chunk_ids(s, "app/auth.py") == before  # same rows (stable ids for citations)
+        new_symbols = set(s.scalars(select(CodeChunk.symbol_id).where(CodeChunk.id.in_(before))))
+        assert s.scalar(
+            select(func.count())
+            .select_from(ChunkEmbedding)
+            .where(ChunkEmbedding.chunk_id.in_(before))
+        ) == len(before)
+    # Function chunks now point at the *new* symbol rows (old ones were replaced).
+    assert (new_symbols - {None}) and (new_symbols - {None}).isdisjoint(old_symbols - {None})
+    assert version_stats(sync_session_factory, repo_id)["embedding"]["missing"] == 0
+
+
+def test_changed_text_replaces_only_that_chunk(
+    deps: IngestionDeps,
+    sync_session_factory: sessionmaker[Session],
+    fake_github: FakeGitHub,
+    provider: CountingFake,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Chunker upgrade where one chunk's text changes: diff, not replace-all."""
+    repo_id = make_repo(sync_session_factory, fake_github, "octo/demo", 1)
+    run_job(sync_session_factory, deps, repo_id)
+    with sync_session_factory() as s:
+        before = chunk_ids(s, "app/auth.py")
+    provider.texts.clear()
+
+    def tweaked(*args: Any, **kwargs: Any) -> ChunkResult:
+        result = real_chunk_file(*args, **kwargs)
+        for c in result.chunks:
+            if "def verify_password" in c.content:
+                c.content += "\n# tweak"
+        return result
+
+    monkeypatch.setattr(chunk_stage, "chunk_file", tweaked)
+    monkeypatch.setattr(chunk_stage, "CHUNKER_VERSION", 2)
+    assert run_job(sync_session_factory, deps, repo_id) == "succeeded"
+
+    assert len(provider.texts) == 1 and "# tweak" in provider.texts[0]
     with sync_session_factory() as s:
         after = chunk_ids(s, "app/auth.py")
-    assert after and after.isdisjoint(before)  # chunks rebuilt from the new symbols
-    assert provider.texts == []  # same texts -> vectors reused, no provider cost
+    assert len(after) == len(before)
+    assert len(after & before) == len(before) - 1  # all but the changed chunk kept
 
 
 def test_embedding_budget_stops_and_a_later_job_completes(

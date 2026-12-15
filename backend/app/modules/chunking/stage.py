@@ -88,29 +88,63 @@ def chunk_pending(f: PendingFile, limits: ChunkLimits) -> ChunkResult:
 
 
 def store_chunks(session: Session, results: list[tuple[int, ChunkResult]]) -> None:
+    """Replace a batch of files' chunks with the newly computed ones, as a
+    *diff* keyed by ``(file_id, content_hash)``:
+
+    * unchanged text -> the existing row is kept (same id, same embedding);
+      only position, kind, symbol link and metadata are updated;
+    * new text -> inserted (embedded later);
+    * text that disappeared -> deleted (its embedding cascades away).
+
+    Why not delete-and-insert: the deleted rows would take their vectors with
+    them, so a parser or chunker upgrade that leaves text unchanged would
+    re-embed (and re-pay for) the whole repository. Stable ids also keep
+    citations of old answers pointing at real rows.
+    """
     if not results:
         return
     file_ids = [file_id for file_id, _ in results]
-    # Embeddings of the old chunks cascade away with them.
-    session.execute(delete(CodeChunk).where(CodeChunk.file_id.in_(file_ids)))
-    rows = [
-        {
-            "file_id": file_id,
-            "symbol_id": c.symbol_id,
-            "kind": c.kind,
-            "start_line": c.start_line,
-            "end_line": c.end_line,
-            "header": c.header,
-            "content": c.content,
-            "token_count": c.token_count,
-            "content_hash": c.content_hash,
-            "extra": c.extra,
-        }
-        for file_id, result in results
-        for c in result.chunks
-    ]
-    if rows:
-        session.execute(insert(CodeChunk), rows)
+    existing: dict[tuple[int, bytes], list[int]] = defaultdict(list)
+    for row in session.execute(
+        select(CodeChunk.id, CodeChunk.file_id, CodeChunk.content_hash)
+        .where(CodeChunk.file_id.in_(file_ids))
+        .order_by(CodeChunk.id)
+    ):
+        existing[(row.file_id, bytes(row.content_hash))].append(row.id)
+
+    updates: list[dict[str, Any]] = []
+    inserts: list[dict[str, Any]] = []
+    for file_id, result in results:
+        for c in result.chunks:
+            fields = {
+                "symbol_id": c.symbol_id,
+                "kind": c.kind,
+                "start_line": c.start_line,
+                "end_line": c.end_line,
+                "extra": c.extra,
+            }
+            kept = existing.get((file_id, c.content_hash))
+            if kept:
+                updates.append({"id": kept.pop(0), **fields})
+            else:
+                inserts.append(
+                    {
+                        "file_id": file_id,
+                        "header": c.header,
+                        "content": c.content,
+                        "token_count": c.token_count,
+                        "content_hash": c.content_hash,
+                        **fields,
+                    }
+                )
+
+    stale = [cid for ids in existing.values() for cid in ids]
+    if stale:
+        session.execute(delete(CodeChunk).where(CodeChunk.id.in_(stale)))
+    if updates:
+        session.execute(update(CodeChunk), updates)  # bulk UPDATE by primary key
+    if inserts:
+        session.execute(insert(CodeChunk), inserts)
     session.execute(
         update(File),
         [{"id": file_id, "chunker_version": CHUNKER_VERSION} for file_id in file_ids],

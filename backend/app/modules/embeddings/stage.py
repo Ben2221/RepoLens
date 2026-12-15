@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -69,7 +70,7 @@ def existing_vectors(session: Session, model_id: int, hashes: set[bytes]) -> dic
     rows = session.execute(
         # DISTINCT ON: one vector per hash is enough (they are identical).
         select(CodeChunk.content_hash, ChunkEmbedding.embedding)
-        .distinct(CodeChunk.content_hash)
+        .ext(distinct_on(CodeChunk.content_hash))
         .join(ChunkEmbedding, ChunkEmbedding.chunk_id == CodeChunk.id)
         .where(ChunkEmbedding.model_id == model_id, CodeChunk.content_hash.in_(list(hashes)))
         .order_by(CodeChunk.content_hash)

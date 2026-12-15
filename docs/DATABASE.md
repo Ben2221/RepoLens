@@ -51,7 +51,12 @@ Design notes:
   hashes that then fan out to chunks, complicating retrieval and filtered recall.
 * **No unique constraint on chunk ranges.** The planned `UNIQUE (file_id, start_line, end_line,
   kind)` does not hold: parts of a split class summary share the class's range. Idempotency comes
-  from replace-per-file under the job fence instead (as for symbols).
+  from re-computing a file's chunks under the job fence and applying them as a **diff keyed by
+  `(file_id, content_hash)`**: unchanged text keeps its row, id and vector; new text is inserted;
+  vanished text is deleted. (The first CI run caught the earlier delete-and-insert design throwing
+  away vectors on every parser upgrade.)
+* **Re-parsing does not delete chunks.** It resets `files.chunker_version`; chunk `symbol_id`s are
+  NULL (`ON DELETE SET NULL`) until the chunking stage of the same job re-links them.
 * **`tsvector` deferred to Phase 5**, where full-text search is designed and evaluated (identifier
   splitting needs care). Adding a stored generated column later rewrites the table once; acceptable.
 

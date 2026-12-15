@@ -210,7 +210,9 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   vendored code would otherwise be paid for again. A vector is a pure function of (text, model),
   so reuse reveals nothing the requesting tenant does not already have; retrieval remains scoped
   by the tenant's own `version_id`.
-* **Consequences:** Provider cost scales with *distinct* text. Embeddings are still stored per chunk
+* **Consequences:** Provider cost scales with *distinct* text. Dedupe only works while some copy of
+  the vector exists, so re-chunking must not delete unchanged chunks: chunks are stored as a diff by
+  content hash (see DATABASE.md). Embeddings are still stored per chunk
   (see DATABASE.md for the trade-off). If providers ever become non-deterministic for the same
   input, reuse is still acceptable: vectors would differ only by noise.
 
