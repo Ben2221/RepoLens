@@ -174,10 +174,52 @@ Response (values illustrative):
   `unavailable` (no vectors for the configured model), `error` (provider failure; detail = code).
 * POST, not GET: the body carries filters. The request changes nothing.
 
+### Conversations (Phase 6)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/v1/conversations` | Body `{repository_id, version_id?, title?}`; `201`. Pinned to one indexed version (default: the active one). `409 repository_not_ready` |
+| GET | `/api/v1/conversations?repository_id=&cursor=&limit=` | Own conversations, newest first |
+| GET / DELETE | `/api/v1/conversations/{id}` | `404` for other users' conversations |
+| GET | `/api/v1/conversations/{id}/messages?cursor=&limit=` | Messages with citations, newest first |
+| POST | `/api/v1/conversations/{id}/messages` | Ask: body `{content}` (1-2000 characters); the answer is a `text/event-stream` |
+
+Errors before the stream starts are ordinary problem+json: `409 answer_in_progress` (one answer at a
+time per conversation), `429 rate_limited` (`rl_ask_per_user`, default 20 per minute),
+`429 token_budget_exceeded` (`llm_daily_tokens_per_user`, rolling 24 hours). Nothing is saved then.
+
+Events (values illustrative):
+
+```
+event: start
+data: {"user_message_id": "...", "message_id": "...", "sources": [{"label": "C1", "chunk_id": 42, "path": "fastapi/security/http.py", "start_line": 230, "end_line": 290, "symbol": "HTTPBearer (class)"}]}
+
+: ping
+
+event: delta
+data: {"text": "The token is read by `HTTPBearer` [C1]."}
+
+event: done
+data: {"citations": ["C1"], "invalid_citations": 0, "truncated": false, "model": "claude-opus-5-5", "usage": {"input_tokens": 5200, "output_tokens": 310}}
+```
+
+* `start.sources` is everything the model was shown; `done.citations` is what it cited. Link a
+  `[C<n>]` marker only if its label is in `citations`.
+* `truncated`: the model hit its output limit.
+* Instead of `done`, a failed answer ends with `event: error` and
+  `{"code": ..., "discard_text": bool}`. Codes: `llm_unavailable` (try again), `llm_timeout`,
+  `llm_refused` (`discard_text` is true: remove the text shown so far), `llm_empty_answer`,
+  `llm_error`, `internal_error`. The HTTP status is already 200 at that point.
+* A stream that ends without `done` or `error` was cut off: reload the messages.
+* Closing the connection stops the model. The partial answer is kept with status `cancelled`.
+* Browsers: use `fetch` with a stream reader; `EventSource` cannot POST or send the bearer token.
+
+Message `status`: `streaming`, `complete`, `failed` (see `error_code`), `cancelled`. Only `complete`
+answers are used as context for later questions.
+
 ## Planned endpoints
 
 | Method | Path | Phase |
 |---|---|---|
 | GET | `/api/v1/jobs/{id}/events` (SSE) | 7 |
-| POST/GET/DELETE | `/api/v1/conversations[/{id}]`, `/conversations/{id}/messages` (SSE) | 6 |
 | GET | `/api/v1/repositories/{id}/graph/symbols/{sid}`, `/graph/modules`, `/graph/impact/{sid}` | 9 |

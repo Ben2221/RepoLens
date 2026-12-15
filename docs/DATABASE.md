@@ -143,6 +143,18 @@ Index rationale: `token_hash` (unique) serves the refresh lookup; `family_id` se
 Tables are introduced by the phase that first needs them, so every table ships with the code and
 tests that use it.
 
+### conversations, messages, message_citations, llm_usage (Phase 6)
+
+| Table | Main columns | Notes |
+|---|---|---|
+| `conversations` | `user_id`, `repository_id`, `version_id`, `title` | All three FKs `ON DELETE CASCADE`. Pinned to a version, so old answers keep correct line numbers after a sync |
+| `messages` | `conversation_id`, `role`, `content`, `status`, `error_code`, `stop_reason`, `model`, `prompt_version`, `input_tokens`, `output_tokens`, `invalid_citations`, `retrieval` (jsonb) | `retrieval` records the search query and the sources the model saw, to debug an answer later |
+| `message_citations` | PK `(message_id, label)`, `chunk_id` null, `path`, `start_line`, `end_line`, `symbol` | Location is copied: re-chunking deletes chunks (`chunk_id` becomes NULL), the citation still works |
+| `llm_usage` | `user_id`, `created_at`, `model`, `input_tokens`, `output_tokens` | Append-only, not linked to messages: deleting a conversation does not refund the daily budget |
+
+Partial unique index `messages (conversation_id) WHERE status = 'streaming'`: at most one answer in
+progress per conversation, also when two API processes race.
+
 ## Target schema
 
 ```mermaid
@@ -150,6 +162,7 @@ erDiagram
   users ||--o{ refresh_tokens : has
   users ||--o{ repositories : owns
   users ||--o{ conversations : has
+  users ||--o{ llm_usage : spends
   repositories ||--o{ repository_versions : has
   repositories ||--o{ ingestion_jobs : has
   repositories ||--o{ files : contains
@@ -182,6 +195,7 @@ erDiagram
 | `code_chunks` | 4 | Retrieval units with metadata and `tsvector` |
 | `embedding_models`, `chunk_embeddings` | 4 | Vectors keyed by `(chunk_id, model_id)` |
 | `conversations`, `messages`, `message_citations` | 6 | Chat history, pinned to a version |
+| `llm_usage` | 6 | Tokens spent per user, for the daily budget |
 | `resolved_edges` | 9 | Per-version resolved graph, with `resolution` = static / heuristic / unresolved |
 
 ## Key design points
@@ -220,7 +234,8 @@ version because resolution depends on the other files in that version.
 | HNSW partial expression index per embedding model (runtime-created) | Approximate nearest neighbour search |
 | `code_chunks (content_hash)` | Embedding dedupe lookup |
 | `resolved_edges (version_id, source_symbol_id)` and `(version_id, target_symbol_id)` | Outgoing / incoming traversal |
-| `messages (conversation_id, created_at)` | Keyset pagination of chat history |
+| `conversations (user_id, id)`, `messages (conversation_id, id)` | Keyset pagination (UUIDv7 ids are time-ordered) |
+| `llm_usage (user_id, created_at)` | Tokens spent in the last 24 hours |
 
 Filtered ANN recall (HNSW filters *after* the index scan): Phase 5 enables pgvector iterative scans
 (`relaxed_order`, pgvector >= 0.8) and `ef_search = 100`. With many repositories, the remaining

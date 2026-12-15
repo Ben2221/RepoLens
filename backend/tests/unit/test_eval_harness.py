@@ -58,11 +58,19 @@ def test_percentile_nearest_rank() -> None:
     assert percentile([], 50) == 0.0
 
 
-def test_shipped_dataset_is_valid() -> None:
-    ds = load_dataset(BACKEND / "eval" / "datasets" / "fastapi-0.140.0.json")
-    assert ds.repository.ref == "0.140.0"
-    assert {q.category for q in ds.queries} == {"identifier", "natural", "mixed"}
-    assert len(ds.queries) >= 30
+def test_shipped_datasets_are_valid() -> None:
+    datasets = BACKEND / "eval" / "datasets"
+    main = load_dataset(datasets / "fastapi-0.140.0.json")
+    heldout = load_dataset(datasets / "fastapi-0.140.0-heldout.json")
+    for ds, size in ((main, 30), (heldout, 24)):
+        assert {q.category for q in ds.queries} == {"identifier", "natural", "mixed"}
+        assert len(ds.queries) >= size
+    # Same corpus, but nothing the ranking was tuned on.
+    assert heldout.repository == main.repository
+    targets = [
+        {(t.path, t.symbol) for q in ds.queries for t in q.targets} for ds in (main, heldout)
+    ]
+    assert not targets[0] & targets[1]
 
 
 def _dataset(**overrides: Any) -> dict[str, Any]:

@@ -21,11 +21,13 @@ from app.infra.rate_limit import RateLimiter
 from app.infra.redis import create_redis
 from app.modules.auth.router import router as auth_router
 from app.modules.chunking.router import router as chunks_router
+from app.modules.conversations.router import router as conversations_router
 from app.modules.embeddings.providers import create_provider
 from app.modules.health.router import router as health_router
 from app.modules.ingestion.github import GitHubClient
 from app.modules.jobs.queue import CeleryJobQueue
 from app.modules.parsing.router import router as symbols_router
+from app.modules.rag.llm import create_llm
 from app.modules.repositories.router import router as repositories_router
 from app.modules.retrieval.router import router as search_router
 
@@ -54,10 +56,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Query embeddings use the same model as indexing (vectors must share a space).
         query_embedder = create_provider(settings)
         app.state.query_embedder = query_embedder
-        log.info("app_startup", env=settings.env, embedding_model=query_embedder.spec.label)
+        llm = create_llm(settings)
+        app.state.llm = llm
+        log.info(
+            "app_startup",
+            env=settings.env,
+            embedding_model=query_embedder.spec.label,
+            llm_model=llm.model,
+        )
         try:
             yield
         finally:
+            await llm.close()
             query_embedder.close()
             github.close()
             await redis.aclose()
@@ -106,6 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_v1.include_router(symbols_router)
     api_v1.include_router(chunks_router)
     api_v1.include_router(search_router)
+    api_v1.include_router(conversations_router)
     app.include_router(api_v1)
 
     return app

@@ -9,8 +9,8 @@ Each phase ends with: tests passing, docs updated, summary, and approval before 
 | 2 | Repos + ingestion | GitHub client, job state machine, Celery, safe fetch/extract, filters, content-addressed files | Yes | **Done**; verified in CI. SSE progress moved to Phase 7 (polling `GET /jobs/{id}` meanwhile). |
 | 3 | Parsing | Adapter protocol; Python, then JS/TS, Java, C++; symbols, imports, call sites | Yes | **Done**; verified in CI |
 | 4 | Chunking + embeddings | Structural chunker, token-aware splitting, dedupe, providers (2 real + fake), HNSW | Yes | **Done**; verified in CI. Real providers tested against mocked HTTP only (no API keys yet). |
-| 5 | Retrieval + eval v1 | Vector, FTS, trigram, RRF hybrid, filters, search API, benchmark dataset, comparison | Yes | **Done**; verified in CI, two benchmark runs recorded in TESTING.md. Benchmark uses the fake embedder until an API key is configured. Open: held-out query set, natural-language ranking. |
-| 6 | RAG Q&A | Prompt registry, context packing, validated citations, streaming, conversations | Yes | |
+| 5 | Retrieval + eval v1 | Vector, FTS, trigram, RRF hybrid, filters, search API, benchmark dataset, comparison | Yes | **Done**; verified in CI, two benchmark runs recorded in TESTING.md. Benchmark uses the fake embedder until an API key is configured. Open: natural-language ranking. |
+| 6 | RAG Q&A | Prompt registry, context packing, validated citations, streaming, conversations | Yes | **Implemented**; unit tests pass, integration tests and the held-out benchmark run in CI (pending). Claude tested against mocked HTTP only: answer quality not measured yet (Phase 10). |
 | 7 | Frontend MVP | Auth, dashboard, explorer, search, chat with citations, Playwright | Yes | |
 | 8 | Incremental indexing | Sync, hash diff, reuse, re-resolution, GC, concurrency tests | Yes | |
 | 9 | Graph | Resolution, `resolved_edges`, recursive CTE traversal, impact, explorer UI | Post-MVP | |

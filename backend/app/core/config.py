@@ -109,6 +109,26 @@ class Settings(BaseSettings):
     search_trgm_threshold: float = Field(default=0.3, gt=0, le=1)
     rl_search_per_user: int = 60  # per minute; each search may call the embedding API
 
+    # --- Question answering ----------------------------------------------------------
+    # "fake" needs no key: it lists the retrieved code instead of answering.
+    llm_provider: Literal["fake", "anthropic"] = "fake"
+    llm_model: str = "claude-opus-5-5"
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    llm_refusal_fallback: bool = True
+    # None: the SDK uses its own credentials (`ant auth login`, ANTHROPIC_API_KEY).
+    anthropic_api_key: SecretStr | None = None
+    llm_max_output_tokens: int = Field(default=16_000, ge=256, le=64_000)  # includes thinking
+    llm_timeout_s: float = Field(default=60.0, gt=0)  # network inactivity
+    answer_deadline_s: float = Field(default=300.0, gt=0)  # one whole answer
+    answer_heartbeat_s: float = Field(default=15.0, gt=0)
+    answer_context_tokens: int = Field(default=8_000, ge=500, le=100_000)  # estimated
+    answer_search_limit: int = Field(default=12, ge=1, le=50)
+    answer_history_turns: int = Field(default=4, ge=0, le=20)
+    answer_history_tokens: int = Field(default=4_000, ge=100, le=100_000)  # estimated
+    rl_ask_per_user: int = 20  # per minute
+    # Rolling 24 h. Checked before a question, so one answer can overshoot it.
+    llm_daily_tokens_per_user: int = Field(default=500_000, ge=1)
+
     # --- Background jobs -------------------------------------------------------------
     job_lease_s: int = Field(default=300, ge=30)  # a running job must heartbeat within this
     job_max_attempts: int = Field(default=3, ge=1)

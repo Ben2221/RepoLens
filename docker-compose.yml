@@ -46,7 +46,11 @@ services:
 
   api:
     build: ./backend
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Taken from the shell or ./.env; "fake" needs no key.
+      REPOLENS_LLM_PROVIDER: ${REPOLENS_LLM_PROVIDER:-fake}
+      REPOLENS_ANTHROPIC_API_KEY: ${REPOLENS_ANTHROPIC_API_KEY:-}
     ports: ["8000:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }

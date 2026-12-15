@@ -15,6 +15,7 @@ from sqlalchemy import create_engine, pool
 # Import every model module so autogenerate / `alembic check` see all tables.
 import app.modules.auth.models
 import app.modules.chunking.models
+import app.modules.conversations.models
 import app.modules.embeddings.models
 import app.modules.jobs.models
 import app.modules.parsing.models

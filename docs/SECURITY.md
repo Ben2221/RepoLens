@@ -92,12 +92,22 @@ Accepted trade-offs (revisit later):
 | Provider outage as DoS | Embedding failure degrades hybrid search to full-text + symbols instead of failing | `searcher.py` |
 | Query text to third parties | With a real provider, search queries are sent to it for embedding (same provider as indexing) | by design |
 
+## Implemented (Phase 6: questions and answers)
+
+| Threat | Control | Where |
+|---|---|---|
+| Prompt injection from repository text | Repository text appears only inside `<source>` elements it cannot close (our own tags are neutralised, tested with hostile content); the system prompt declares it data. **Neither is a guarantee.** The damage is limited by design: the model has no tools, no secrets and only the asking user's repository in its context, so a successful injection can produce a misleading answer, nothing more | `prompts.py` |
+| Invented sources | Unknown citation ids are removed on the server before the text is sent (ADR-012) | `citations.py` |
+| Cost exhaustion | Questions per minute and tokens per 24 hours per user; usage survives deleting conversations; one answer at a time per conversation; limits on context, output and time; the model is stopped when the client leaves | `service.py`, `answer.py` |
+| Cross-tenant access | Conversations are looked up by `user_id` (others get 404); the search uses the version pinned after an ownership check | `ConversationService` |
+| Provider error details leaking | Clients get a stable code; provider messages are neither returned nor logged (they can echo the prompt) | `llm.py` |
+| Data sent to third parties | With `anthropic`, the question, recent turns and retrieved code of public repositories go to Anthropic. The default `fake` provider sends nothing. Revisit before private repositories (Phase 11) | by design |
+| Unsafe Markdown in answers | Answers are untrusted text. The API returns them unchanged; the frontend must sanitise them, including images and links, which could carry data out (Phase 7) | open |
+
 ## Planned
 
 | Threat | Mitigation | Phase |
 |---|---|---|
-| Resource exhaustion (later stages) | LLM token budgets and rate limits | 6 |
-| Prompt injection | Repo text only inside delimited context blocks; system prompt treats it as data; no tools in MVP; server-side citation validation; adversarial fixtures | 6 |
 | XSS via rendered code/answers | `rehype-sanitize`, CSP, no `dangerouslySetInnerHTML` | 7 |
 | Cross-tenant leakage | All retrieval requires an ownership-checked `version_id`; cross-tenant tests; optional Postgres RLS | 2-11 |
 | Private repo tokens | GitHub App, envelope-encrypted tokens, never logged | 11 |

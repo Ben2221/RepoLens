@@ -36,6 +36,10 @@ from tests.fakes import FakeGitHub, RecordingQueue
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 TRUNCATE_TABLES = (
+    "llm_usage",
+    "message_citations",
+    "messages",
+    "conversations",
     "chunk_embeddings",
     "embedding_models",
     "code_chunks",

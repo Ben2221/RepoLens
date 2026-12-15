@@ -3,17 +3,22 @@
 Same code the worker runs (filter -> parse -> chunk -> embed), with results
 kept in memory instead of the database, followed by a vector search.
 
-    uv run python scripts/demo_local.py <folder> "<question>" [--show-file <relative path>]
+    uv run python scripts/demo_local.py <folder> "<question>" [--answer] [--show-file <path>]
 
 Uses the fake (offline) embedding provider unless REPOLENS_EMBEDDING_PROVIDER
 is set: the fake is *lexical* (shared words), not semantic, so phrase queries
 with identifiers that appear in the code. A real provider (Phase 4 settings)
 makes natural-language questions work.
+
+``--answer`` also streams an answer with validated citations. The default fake model
+only lists the code that was found; REPOLENS_LLM_PROVIDER=anthropic asks Claude (billed
+per token; the retrieved code is sent to Anthropic).
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 import time
 from collections import Counter
@@ -28,6 +33,43 @@ from app.modules.embeddings.stage import request_groups
 from app.modules.ingestion.filters import FileFilter
 from app.modules.ingestion.languages import detect_language
 from app.modules.parsing.registry import get_registry
+from app.modules.rag.answer import AnswerResult, stream_answer
+from app.modules.rag.context import Candidate, pack_sources
+from app.modules.rag.llm import LLMRequest, create_llm
+from app.modules.rag.prompts import CURRENT, PROMPTS, build_messages
+
+
+async def answer(settings: Settings, question: str, candidates: list[Candidate]) -> None:
+    """The API's answer path without the database."""
+    sources = pack_sources(candidates, max_tokens=settings.answer_context_tokens)
+    llm = create_llm(settings)
+    request = LLMRequest(
+        PROMPTS[CURRENT], build_messages(question, sources, []), settings.llm_max_output_tokens
+    )
+
+    async def save(result: AnswerResult) -> None:
+        pass
+
+    print(f"\n== Answer ({llm.model}, {len(sources)} sources)\n")
+    async for event in stream_answer(
+        request,
+        sources,
+        llm,
+        save,
+        heartbeat_s=settings.answer_heartbeat_s,
+        deadline_s=settings.answer_deadline_s,
+    ):
+        if event.name == "delta":
+            print(event.data["text"], end="", flush=True)
+        elif event.name == "error":
+            print(f"\n[error: {event.data['code']}]")
+        elif event.name == "done":
+            print("\n")
+            for s in sources:
+                if s.label in event.data["citations"]:
+                    print(f"  [{s.label}] {s.path}:{s.start_line}-{s.end_line}")
+            print(f"  tokens: {event.data['usage']}")
+    await llm.close()
 
 
 def main() -> None:
@@ -36,6 +78,7 @@ def main() -> None:
     ap.add_argument("query")
     ap.add_argument("--top", type=int, default=5)
     ap.add_argument("--show-file", help="print symbols and chunks of one file (relative path)")
+    ap.add_argument("--answer", action="store_true", help="also answer the question")
     ap.add_argument("--max-files", type=int, default=None, help="cap files read (default: all)")
     args = ap.parse_args()
 
@@ -121,14 +164,21 @@ def main() -> None:
         ((sum(a * b for a, b in zip(query_vec, vectors[c.content_hash], strict=True)), rel, c)
          for rel, c in chunks),
         key=lambda t: t[0], reverse=True,
-    )[: args.top]  # fmt: skip
+    )  # fmt: skip
     print(f'\n== Top {args.top} chunks for: "{args.query}"')
-    for score, rel, c in scored:
+    for score, rel, c in scored[: args.top]:
         symbol = next((ln[8:] for ln in c.header.splitlines() if ln.startswith("Symbol: ")), "")
         print(f"\n[{score:.3f}] {rel}:{c.start_line}-{c.end_line}  {c.kind}  {symbol}")
         preview = c.content.strip().splitlines()[:6]
         print("    " + "\n    ".join(line[:110] for line in preview))
     provider.close()
+
+    if args.answer:
+        best = [
+            Candidate(i, rel, c.kind, c.start_line, c.end_line, c.header, c.content)
+            for i, (_, rel, c) in enumerate(scored[: settings.answer_search_limit])
+        ]
+        asyncio.run(answer(settings, args.query, best))
 
 
 if __name__ == "__main__":

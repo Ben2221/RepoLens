@@ -4,7 +4,8 @@ AI-powered repository intelligence: connect a GitHub repository and ask question
 architecture, data flow and dependencies. Every answer is grounded in the actual code, with file
 paths and line references.
 
-> **Status:** Phases 0-5 (through hybrid retrieval + evaluation) done and verified in CI.
+> **Status:** Phases 0-5 (through hybrid retrieval + evaluation) done and verified in CI;
+> Phase 6 (questions and answers) implemented, not yet verified in CI.
 > See [docs/ROADMAP.md](docs/ROADMAP.md).
 > Features listed below are *planned* unless marked done; nothing is claimed to work until it is tested.
 
@@ -18,7 +19,7 @@ paths and line references.
 | Tree-sitter parsing: Python, JS/JSX, TS/TSX, Java, C, C++ (symbols, imports, calls, inheritance) + symbol search/outline API | Done (Phase 3) |
 | Structural chunking + embeddings in pgvector (fake/OpenAI/Voyage providers, dedupe, per-model HNSW) | Done (Phase 4) |
 | Hybrid code search: vector + full-text + symbol trigram, fused with RRF; filters; benchmark harness on FastAPI | Done (Phase 5) |
-| Source-grounded Q&A with validated citations | Planned (Phase 6) |
+| Source-grounded Q&A: streamed answers, server-validated citations, saved conversations; offline fake model by default, Claude API optional | Implemented (Phase 6), CI pending |
 | React frontend | Planned (Phase 7) |
 | Incremental re-indexing | Planned (Phase 8) |
 | Dependency / call graph explorer | Planned (Phase 9) |
@@ -63,6 +64,13 @@ Or the whole stack: `docker compose up --build`.
 All settings are environment variables with the prefix `REPOLENS_`. See [.env.example](.env.example)
 and [backend/app/core/config.py](backend/app/core/config.py). In production the app refuses to start
 with a default or short `REPOLENS_SECRET_KEY`.
+
+### Language model
+
+By default no language model is called: `REPOLENS_LLM_PROVIDER=fake` runs offline and only lists the
+code that search found. For real answers set `REPOLENS_LLM_PROVIDER=anthropic` and sign in with
+`ant auth login`, or set `REPOLENS_ANTHROPIC_API_KEY` (needed in Docker). This uses the Claude API:
+it is billed per token, and the question, recent chat turns and retrieved code are sent to Anthropic.
 
 ## Testing
 

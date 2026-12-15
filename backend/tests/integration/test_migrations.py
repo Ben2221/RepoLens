@@ -29,6 +29,10 @@ TABLES = {
     "code_chunks",
     "embedding_models",
     "chunk_embeddings",
+    "conversations",
+    "messages",
+    "message_citations",
+    "llm_usage",
 }
 
 

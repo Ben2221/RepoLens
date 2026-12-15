@@ -65,6 +65,17 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | Parser on a real codebase | Smoke run over FastAPI's source (1,130 Python files): all `parsed`, no errors. No throughput figure is published until measured under controlled conditions (Phase 10). |
 | Worker against real Redis + GitHub | **Not yet run** (manual smoke test via `docker compose up`) |
 
+## Questions and answers (Phase 6)
+
+* **Unit:** citation filter (a property test checks that the result does not depend on how the stream is
+  cut), packing, prompt escaping with hostile source text, every way an answer can end (complete,
+  truncated, refused, provider error, timeout, client gone, failed save), disconnects on both of
+  Starlette's streaming code paths, and the Claude provider against mocked HTTP.
+* **Integration (CI only):** ask, stream, store and reload; concurrent questions; deletion during an
+  answer; orphaned answers; token budget; tenant isolation. The model is scripted.
+* **Not covered:** no live Claude call has been made, and **answer quality has not been measured**. That
+  needs a real model and a faithfulness evaluation (Phase 10).
+
 ## Retrieval benchmark
 
 `backend/eval/` measures search quality on a real codebase, not on fixtures written to pass.
@@ -77,6 +88,9 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
   ("check whether a status code allows a response body"), 8 `mixed`
   ("how does Depends() declare a dependency"). Written by us against the source; a
   small set, so differences of one or two queries are noise.
+* **Held-out queries:** `fastapi-0.140.0-heldout.json`, 24 more queries (6 / 12 / 6) with targets
+  that the main set does not use. Written after ranking was tuned and before any result on them was
+  seen. Ranking must not be tuned on them, or they stop being evidence for unseen queries.
 * **Pipeline:** the runner indexes the checkout with the production ingestion pipeline
   (a local folder served through the GitHub client interface), then calls the same `HybridSearcher`
   the API uses, once per query per mode (`hybrid`, `vector`, `fulltext`, `symbol`).
@@ -143,6 +157,8 @@ Hybrid MRR@10 by category, run 1 to run 2: identifier 0.724 to 1.000, mixed 0.50
   the gain is not evidence for unseen queries; that needs a held-out query set.
 * On natural-language queries hybrid (0.492) is only slightly ahead of full-text alone (0.462).
 * Latency differences between the runs are within what separate CI machines can produce.
+
+**Held-out queries:** first run pending (workflow step "held-out queries").
 
 ## Running
 

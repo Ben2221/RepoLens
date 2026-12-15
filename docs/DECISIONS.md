@@ -281,8 +281,49 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   corpus); a learned reranker (needs labelled data; Phase 10).
 * **Consequences:** k and weights are settings to tune against the benchmark, not assumed optimal.
 
-## ADR-012: Server-side citation validation (Phase 6, accepted in planning)
+## ADR-012: Server-side citation validation (implemented in Phase 6)
 
 * **Decision:** The LLM cites opaque context ids (`[C3]`); the server maps them to paths/lines and
-  drops ids not present in the context.
-* **Why:** The model never writes file paths, so it cannot invent them.
+  drops ids not present in the context. This happens on the stream: a marker can be split across
+  chunks, so the filter holds back the few characters that could still become one.
+* **Why:** The model never writes the location of a citation, so it cannot invent one.
+* **Alternatives:** the Claude API's built-in citations (stronger: they quote the exact passage, but
+  tie the format to one provider); letting the model write `path:line` and checking it afterwards
+  (the reader would already have seen the wrong one).
+* **Consequences:** A citation proves that the source exists and was shown to the model, *not* that it
+  supports the sentence. That needs a faithfulness evaluation (Phase 10). Dropped ids are counted per
+  message (`invalid_citations`), so a bad prompt or model shows up in the data.
+
+## ADR-031: An answer is stored before it is generated (Phase 6)
+
+* **Decision:** Insert the answer as `streaming`, commit, stream without a database connection, then
+  store the final status in a new transaction. A partial unique index allows one streaming answer per
+  conversation.
+* **Why:** Holding a connection for the length of an answer would exhaust the pool. The row makes the
+  concurrency rule hold across API processes and leaves a trace if a process dies.
+* **Alternatives:** generate in a Celery worker and relay through Redis (survives API restarts and
+  lets a client reconnect, but adds a second streaming hop; worth it if answers get much longer);
+  store only finished answers (a crash loses the question, and double clicks are not caught).
+* **Consequences:** An API restart ends running answers; the next question marks them `interrupted`.
+  Clients cannot resume a broken stream, only reload what was saved.
+
+## ADR-032: SSE over POST, not WebSockets (Phase 6)
+
+* **Decision:** `POST .../messages` answers with `text/event-stream`.
+* **Why:** The traffic is one request and a one-way stream. Plain HTTP keeps the existing auth, rate
+  limits, error format and proxies.
+* **Consequences:** Browsers must use `fetch` (EventSource only does GET without headers). After the
+  first byte the status is fixed at 200, so later failures are an `error` event.
+
+## ADR-033: Fake model by default, Claude optional (Phase 6)
+
+* **Decision:** One small streaming interface (`LLMProvider`), implemented by an offline fake and by the
+  Claude API. The default is the fake.
+* **Why:** Development, tests and CI need no key and cost nothing. The fake does not pretend to
+  understand the question: it lists the sources it was given.
+* **Cost guards:** requests per minute and tokens per 24 hours per user, a context budget, an output
+  limit and a deadline. The daily budget is checked *before* a question, so answers already running
+  can overshoot it; interrupted answers are counted with an estimate that does not include the
+  model's hidden thinking.
+* **Alternatives:** a local model (nothing leaves the machine and no per-token cost, but needs suitable
+  hardware and is usually weaker); it would be a third implementation of the same interface.

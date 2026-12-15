@@ -1,14 +1,16 @@
-"""In-memory fakes for external systems (GitHub, job queue)."""
+"""In-memory fakes for external systems (GitHub, job queue, language model)."""
 
 from __future__ import annotations
 
+import asyncio
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import IO
 
 from app.modules.ingestion.errors import IngestionError, RepositoryNotFound
 from app.modules.ingestion.github import GitHubRepository, RepoRef
+from app.modules.rag.llm import LLMEvent, LLMRequest, StreamEnd, TextDelta
 
 
 @dataclass
@@ -103,3 +105,33 @@ class RecordingQueue:
 
     async def enqueue_ingestion(self, job_id: uuid.UUID) -> None:
         self.enqueued.append(job_id)
+
+
+class ScriptedLLM:
+    """Plays a script: str = text delta, float = pause in seconds,
+    StreamEnd = final event, exception = raised."""
+
+    model = "scripted-model"
+
+    def __init__(self, script: Sequence[str | float | StreamEnd | Exception]) -> None:
+        self.script = script
+        self.requests: list[LLMRequest] = []
+        self.closed = False  # the stream ended or was cancelled
+
+    async def stream(self, request: LLMRequest) -> AsyncGenerator[LLMEvent]:
+        self.requests.append(request)
+        try:
+            for step in self.script:
+                if isinstance(step, Exception):
+                    raise step
+                if isinstance(step, float):
+                    await asyncio.sleep(step)
+                elif isinstance(step, StreamEnd):
+                    yield step
+                else:
+                    yield TextDelta(step)
+        finally:
+            self.closed = True
+
+    async def close(self) -> None:
+        pass

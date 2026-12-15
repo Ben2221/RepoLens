@@ -1,8 +1,9 @@
 name: Retrieval benchmark
 
 # Indexes FastAPI 0.140.0 with the production pipeline and scores every search
-# mode on backend/eval/datasets/fastapi-0.140.0.json. Results: the run's
-# summary page and the "eval-results" artifact.
+# mode on two query sets: the main one (ranking was tuned on it) and the
+# held-out one (never tune on it). Results: the run's summary page and the
+# "eval-results" artifact.
 on:
   workflow_dispatch:
   push:
@@ -63,6 +64,10 @@ jobs:
         run: >-
           uv run python -m eval.run --source ../fastapi-src
           --dataset eval/datasets/fastapi-0.140.0.json --out-dir eval-results
+      - name: Run benchmark (held-out queries)
+        run: >-
+          uv run python -m eval.run --source ../fastapi-src
+          --dataset eval/datasets/fastapi-0.140.0-heldout.json --out-dir eval-results
       - name: Publish summary
         if: always()
         run: cat eval-results/*.md >> "$GITHUB_STEP_SUMMARY" || true

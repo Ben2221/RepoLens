@@ -192,14 +192,38 @@ POST /repositories/{id}/search  -> ownership + version check (RepositoryService)
 * **Benchmark:** `backend/eval/` indexes a pinned public repository with the production pipeline and
   scores each mode (hit@k, recall@k, MRR, P@5, latency). See TESTING.md.
 
-### Question answering (Phase 6)
+### Question answering (Phase 6, implemented)
 
 ```
-query -> hybrid search (Phase 5)
-      -> optional rerank -> bounded 1-hop graph expansion
-      -> token-budgeted context (deduplicated line ranges)
-      -> LLM (system prompt + delimited untrusted context)
-      -> parse [C<n>] citations -> validate against context -> stream answer
+POST /conversations/{id}/messages
+  1. request session: rate limit -> ownership -> daily token budget -> no answer in progress?
+     -> hybrid search on the conversation's pinned version (a follow-up without identifiers
+        also searches with the previous question's words)
+     -> other windows of a split function the question names
+     -> pack sources C1..Cn into a token budget
+     -> INSERT question + answer(status=streaming), COMMIT   (connection back to the pool)
+  2. no database: prompt -> LLM stream -> citation filter -> SSE to the client
+  3. new short session: final status, text, citations, token usage
 ```
+
+* **Modules:** `app/modules/rag/` (`retrieve.py`, `context.py`, `prompts.py`, `llm.py`,
+  `citations.py`, `answer.py`) knows nothing about HTTP; `app/modules/conversations/` owns the tables,
+  the endpoints and SSE.
+* **No connection is held while the model writes.** An answer can take minutes; holding one pooled
+  connection per answer would let 20 slow answers block the whole API.
+* **Every answer gets a final status** (`complete`, `failed`, `cancelled`), whatever fails. If the
+  client disconnects, the provider stream is closed (no more tokens are paid for) and the partial
+  text is kept. If the process dies, the orphaned row is marked `failed`/`interrupted` by the next
+  question, once it is older than any running answer can be.
+* **`done` is sent only after the answer is stored**, so a client that saw it can reload it.
+* **Heartbeats:** the model may think before its first word. A comment line every 15 s keeps proxies
+  from closing the connection and reveals clients that have gone. One deadline (300 s) bounds it all.
+* **Providers:** `fake` (default, offline, lists the sources) and `anthropic` (official SDK,
+  `claude-opus-5-5`, effort `medium`). Server-side refusal fallback is on: if a safety classifier
+  declines a request, the API retries it on a model Anthropic recommends
+  (`REPOLENS_LLM_REFUSAL_FALLBACK=false` turns it off).
+* **Nothing found, no model call:** without sources there is nothing to ground an answer in, so a fixed
+  text is returned.
+* **Not done:** reranking (Phase 10), graph expansion of the context (Phase 9), a local model provider.
 
 Key decisions behind these pipelines are recorded in [DECISIONS.md](DECISIONS.md).

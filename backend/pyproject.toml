@@ -5,6 +5,7 @@ description = "AI-powered repository intelligence platform"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "anthropic>=2.21.0",
     "argon2-cffi>=25.1.0",
     "asyncpg>=0.32.0",
     "celery[redis]>=5.7.0",
