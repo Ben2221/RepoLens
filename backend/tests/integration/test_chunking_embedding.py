@@ -266,7 +266,7 @@ def test_parser_upgrade_keeps_unchanged_chunks_and_their_vectors(
 
     python = deps.parsers.for_file("python", "x.py")
     assert python is not None
-    monkeypatch.setattr(python, "version", 2)
+    monkeypatch.setattr(python, "version", 99)
     assert run_job(sync_session_factory, deps, repo_id) == "succeeded"
 
     assert provider.texts == []  # same texts -> no provider cost

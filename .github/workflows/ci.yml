@@ -122,7 +122,7 @@ jobs:
       - name: Create a user and index backend/app
         run: >-
           docker compose exec -T api python scripts/seed_demo.py
-          --source app --name demo/repolens --email "$E2E_EMAIL" --password "$E2E_PASSWORD"
+          --source . --include app --name demo/repolens --email "$E2E_EMAIL" --password "$E2E_PASSWORD"
       - uses: actions/setup-node@v4
         with:
           node-version: 24

@@ -122,6 +122,7 @@ sequenceDiagram
   W->>DB: reuse unchanged file rows (content addressing)
   W->>W: parse + chunk new/changed files only; embed chunks lacking a vector (dedupe by hash)
   W->>DB: symbols + references per batch (fenced), chunks, embeddings
+  W->>DB: link references to definitions for the whole version
   W->>DB: compare with the previous version, flip active_version_id [one transaction]
 ```
 
@@ -156,12 +157,37 @@ files of version V where language is supported AND parser_version IS DISTINCT FR
 * **What is extracted:** definitions with line/byte ranges, parent, qualified name, signature,
   doc comment and language facts (`metadata`); raw references (imports, calls, inheritance) with
   the enclosing symbol. References are *not* resolved here: resolution depends on the whole
-  version and belongs to Phase 9.
+  version (see "Code graph").
 * **Reuse:** results attach to content-addressed `files`, so a sync parses only changed blobs.
   `parser_version` makes adapter improvements take effect on the next job, even for the same
   commit.
 * **Failure model:** syntax errors give `partial` results (tree-sitter is error-tolerant); a
   timeout or adapter crash marks just that file `failed`; the job continues.
+
+### Code graph (Phase 9)
+
+```
+all files, symbols and references of version V (batches of 200 files)
+  -> Resolver: pure Python, in memory, no parsing
+  -> one transaction: fence(job) -> replace V's resolved_edges -> set graph_version, stats.graph
+```
+
+* **The parser prepares, the resolver decides.** Per file, the parser also records *uses* (a function passed
+  as a callback, a type annotation, a decorator), which names are parameters or local variables, and the
+  type of a variable where the code states it (`repo: Repo`, `repo = Repo()`, `Repo repo;`).
+* **Lookup** follows the language: enclosing functions and classes, the file, imports (through re-exports
+  such as `__init__.py` and `index.ts`), then members including those of base classes. Java uses packages,
+  C and C++ use includes and prefer a definition over its prototype.
+* **Links are `exact`, `likely` or absent** (ADR-039).
+* **Rebuilt per version as a whole** (ADR-040); skipped when `graph_version` is current.
+* **Impact** is a recursive CTE over the incoming edges. `UNION` on `(symbol, depth, exact)` visits a symbol at
+  most twice per depth whatever the number of paths, and the depth limit ends cycles.
+* **The folder diagram** is laid out in the browser (`lib/graph.ts`): rows by longest import path, the
+  lightest edge of a cycle turned around and dashed, and lanes for long arrows. No graph library.
+
+Known limits: no type inference beyond what is written; variables and constants are not symbols, so calls
+through them (`const useStore = create(...)`) are unresolved; macros and templates as in the parser;
+path aliases other than `@/` and `~/` are treated as external.
 
 ### Chunking and embedding (Phase 4, implemented)
 
@@ -259,6 +285,6 @@ POST /conversations/{id}/messages
   (`REPOLENS_LLM_REFUSAL_FALLBACK=false` turns it off).
 * **Nothing found, no model call:** without sources there is nothing to ground an answer in, so a fixed
   text is returned.
-* **Not done:** reranking (Phase 10), graph expansion of the context (Phase 9), a local model provider.
+* **Not done:** reranking (Phase 10), graph expansion of the context (Phase 10), a local model provider.
 
 Key decisions behind these pipelines are recorded in [DECISIONS.md](DECISIONS.md).

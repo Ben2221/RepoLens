@@ -32,7 +32,7 @@ from app.core.logging import get_logger
 from app.modules.parsing.models import CodeSymbol, SymbolReference
 from app.modules.parsing.registry import AdapterRegistry
 from app.modules.parsing.types import ParseResult, ParseStatus
-from app.modules.repositories.models import File, VersionFile
+from app.modules.repositories.models import File, RepositoryVersion, VersionFile
 
 log = get_logger(__name__)
 
@@ -124,6 +124,19 @@ def store_results(session: Session, parses: list[FileParse]) -> None:
     if not parses:
         return
     file_ids = [p.file_id for p in parses]
+    # Edges point to symbols that are about to be replaced, in every version that
+    # contains one of these files. Invalidate those graphs (see graph/models.py).
+    session.execute(
+        update(RepositoryVersion)
+        .where(
+            RepositoryVersion.graph_version.is_not(None),
+            RepositoryVersion.id.in_(
+                select(VersionFile.version_id).where(VersionFile.file_id.in_(file_ids))
+            ),
+        )
+        .values(graph_version=None)
+        .execution_options(synchronize_session=False)
+    )
     # Re-parse = replace. References first is not required (FK cascades),
     # but file-level references (source NULL) are only reachable by file_id.
     # Chunks are derived from symbols, but are NOT deleted here: deleting

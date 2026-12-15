@@ -120,6 +120,9 @@ class RepositoryVersion(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Resolver version that built this version's resolved_edges. NULL: not built, or
+    # a file was parsed again since then and the edges point to deleted symbols.
+    graph_version: Mapped[int | None] = mapped_column(SmallInteger)
 
 
 class File(Base):

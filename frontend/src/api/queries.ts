@@ -1,5 +1,6 @@
 /** Server state: one hook per resource, one place for cache keys. */
 import {
+  keepPreviousData,
   QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -153,6 +154,58 @@ export const useSearch = (
             path_prefix: params.prefix || null,
           },
         } satisfies Schemas["SearchRequest"],
+        signal,
+      }),
+  });
+
+// --- graph -----------------------------------------------------------------------------------
+
+export const useSymbolSearch = (repositoryId: string, version: string, q: string) =>
+  useQuery({
+    queryKey: ["symbols", repositoryId, version, q],
+    queryFn: ({ signal }) =>
+      request<Schemas["SymbolSearchOut"]>(`/repositories/${repositoryId}/symbols`, {
+        query: { q, version, limit: "50" },
+        signal,
+      }),
+  });
+
+export const useNeighborhood = (repositoryId: string, version: string, symbol: string) =>
+  useQuery({
+    queryKey: ["neighborhood", repositoryId, version, symbol],
+    queryFn: ({ signal }) =>
+      request<Schemas["NeighborhoodOut"]>(`/repositories/${repositoryId}/graph/symbols/${symbol}`, {
+        query: { version },
+        signal,
+      }),
+  });
+
+export const useImpact = (
+  repositoryId: string,
+  version: string,
+  symbol: string,
+  options: { depth: number; includeLikely: boolean },
+) =>
+  useQuery({
+    queryKey: ["impact", repositoryId, version, symbol, options],
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) =>
+      request<Schemas["ImpactOut"]>(`/repositories/${repositoryId}/graph/impact/${symbol}`, {
+        query: {
+          version,
+          depth: String(options.depth),
+          include_likely: String(options.includeLikely),
+        },
+        signal,
+      }),
+  });
+
+export const useModules = (repositoryId: string, version: string, path: string) =>
+  useQuery({
+    queryKey: ["modules", repositoryId, version, path],
+    queryFn: ({ signal }) =>
+      request<Schemas["ModuleGraphOut"]>(`/repositories/${repositoryId}/graph/modules`, {
+        query: { path, version },
         signal,
       }),
   });

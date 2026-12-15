@@ -43,6 +43,7 @@ TRUNCATE_TABLES = (
     "chunk_embeddings",
     "embedding_models",
     "code_chunks",
+    "resolved_edges",
     "symbol_references",
     "code_symbols",
     "version_files",

@@ -76,6 +76,18 @@ export function fileUrl(
   return `/repositories/${repositoryId}/files?${query}`;
 }
 
+export function graphUrl(
+  repositoryId: string,
+  view: { symbol: string } | { in: string } | Record<string, never>,
+): string {
+  const query = new URLSearchParams(view).toString();
+  return `/repositories/${repositoryId}/graph${query && `?${query}`}`;
+}
+
+/** The innermost symbol around a line. Symbols come in document order. */
+export const symbolAt = <T extends LineRange>(symbols: T[], line: number): T | undefined =>
+  symbols.findLast((s) => s.start <= line && line <= s.end);
+
 const numbers = new Intl.NumberFormat("en");
 export const formatNumber = (value: number): string => numbers.format(value);
 export const plural = (n: number, word: string): string =>

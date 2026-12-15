@@ -230,6 +230,43 @@ test("files: folders, filter, line selection, outline, binary file", async ({ pa
   await expect(page.getByText("This is a binary file.")).toBeVisible();
 });
 
+test("graph: folders, find a symbol, callers, impact, back to the code", async ({ page }) => {
+  await openShop(page);
+  await page.getByRole("link", { name: "Graph", exact: true }).click();
+  await expect(page.getByText("A dashed arrow closes a circle of imports.")).toBeVisible();
+  await page.getByRole("link", { name: /^app\/, 2 files, imports core, infra/ }).click();
+  await expect(page).toHaveURL(/graph\?in=app/);
+  await expect(page.getByRole("link", { name: /^orders.py, imports auth.py/ })).toBeVisible();
+
+  await page.getByLabel("Find a function or class").fill("password");
+  await page.getByRole("button", { name: "Find" }).click();
+  await page.getByRole("link", { name: "hash_password" }).click();
+  const usedBy = page.getByRole("region", { name: "Used by" });
+  await expect(usedBy.getByRole("link", { name: "verify_password" })).toBeVisible();
+  await expect(usedBy.getByText("likely")).toHaveCount(0);
+
+  const impact = page.getByRole("region", { name: "Impact" });
+  await expect(impact.getByText("2 places in 2 files.")).toBeVisible();
+  await impact.getByLabel("Include likely links").uncheck();
+  await expect(impact.getByText("1 place in 1 file.")).toBeVisible();
+
+  await usedBy.getByRole("link", { name: "verify_password" }).click();
+  await expect(usedBy.getByText("Top level of orders.py")).toBeVisible();
+  await expect(usedBy.getByText("likely")).toBeVisible();
+  await usedBy.getByRole("link", { name: "app/orders.py:40" }).click();
+  await expect(marked(page)).toContainText("TOTAL_40");
+});
+
+test("the code view leads to the graph", async ({ page }) => {
+  await openShop(page);
+  const base = page.url().replace(/\/ask$/, "");
+  await page.goto(`${base}/files?path=app/auth.py&lines=12`);
+  await page.getByRole("link", { name: "Where is verify_password used?" }).click();
+  await expect(page.getByRole("heading", { name: "verify_password" })).toBeVisible();
+  await page.goto(`${base}/graph?symbol=999`);
+  await expect(page.getByRole("alert")).toContainText("not in the current version");
+});
+
 test("a link to lines far down scrolls there", async ({ page }) => {
   await openShop(page);
   const base = page.url().replace(/\/ask$/, "");
@@ -254,5 +291,11 @@ test("works on a phone without sideways scrolling", async ({ page }) => {
   await page.getByRole("link", { name: "README.md" }).click();
   await page.getByRole("link", { name: "All files" }).click();
   await expect(page.getByRole("link", { name: "README.md" })).toBeVisible();
+  await fits();
+  await page.getByRole("link", { name: "Graph", exact: true }).click();
+  await expect(page.getByRole("link", { name: /^app\// })).toBeVisible();
+  await fits();
+  await page.goto(`${page.url()}?symbol=2`);
+  await expect(page.getByText("1 place in 1 file.")).toBeVisible();
   await fits();
 });

@@ -143,7 +143,7 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   execution risk); regex (breaks on nesting and strings).
 * **Consequences:** O(nodes) per file, error-tolerant (`partial` instead of failing), unit-testable
   with source strings. Names are syntactic: no type inference, so `obj.save()` is recorded as
-  text and resolved heuristically later (Phase 9). C/C++ macros are not expanded.
+  text and resolved later (Phase 9, ADR-039). C/C++ macros are not expanded.
 
 ## ADR-021: Versioned parse results on content-addressed files
 
@@ -381,3 +381,36 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   version (files are shared between versions).
 * **Consequences:** New syncs and conversations of a repository wait while one batch is deleted. Vectors of
   an embedding model that is no longer used are *not* deleted: switching back would mean paying again.
+
+## ADR-039: A missing link is better than a wrong one (Phase 9)
+
+* **Context:** `repo.save()` can only be linked with certainty if the type of `repo` is known. There is no
+  compiler here. Matching by method name alone links far too much.
+* **Decision:** Follow the language's naming rules, plus variable types that are written in the code; such
+  links are `exact`. If the type is unknown, link only when exactly one class that the file defines or
+  imports (or a base of one) has that method and the name is not a common one such as `get`: `likely`.
+  Everything else stays unresolved and is only counted. The UI labels likely links and explains them.
+* **What measuring changed:** the first version had no variable types. On FastAPI, about a quarter of its
+  sampled likely links were wrong in the same way: `client.post()` of a test client linked to `FastAPI.post`.
+  Recording stated types fixed that and turned most likely links into exact ones (numbers in TESTING.md).
+* **Alternatives:** link to every method with that name (complete, but users cannot tell which links are
+  true); language servers (precise, but need each project's dependencies and build, and run per language);
+  type inference (a project of its own).
+* **Consequences:** "Used by" lists can be incomplete and the page says so. `exact` can still be wrong when
+  code replaces names at run time.
+
+## ADR-040: Edges belong to a version and are rebuilt as a whole (Phase 9)
+
+* **Context:** Files and symbols are shared between versions, but a commit that changes one file can change what
+  an unchanged file's calls mean.
+* **Decision:** `resolved_edges` is computed per version, completely, in one transaction. Its file and symbol
+  ids have no foreign keys; `repository_versions.graph_version` marks the edges valid, and parsing a file
+  again resets it for every version that contains the file.
+* **Why not incremental:** finding the affected references needs the reverse dependencies of names that do
+  *not* resolve too. Resolving everything took 0.5 s for FastAPI (1,134 files, 27,350 references) on the
+  development laptop, without the database part.
+* **Why no foreign keys:** four index checks per inserted edge, and two more indexes to make deleting a symbol
+  affordable. Edges are only ever replaced or deleted with their version.
+* **Consequences:** The same edge is stored once per kept version (garbage collection keeps few). After a
+  parser upgrade, the graph of an older version that a conversation still uses is gone (`409`); its files and
+  citations are not affected.

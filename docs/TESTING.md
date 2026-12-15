@@ -39,6 +39,9 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | `tests/unit/test_parsing_java_cpp.py` | Java package-qualified names, records, modifiers/annotations, static/wildcard imports, generics stripped; C++ namespaces, templates, out-of-line `Foo::bar`, prototypes vs definitions, destructors, operators, includes, `std::`/`->` calls; C grammar with typedefs and pointer declarators |
 | `tests/unit/test_parsing_base.py` | Timeout -> `failed`, symbol/reference caps -> `partial`, 3000-level nesting without recursion error, non-ASCII byte offsets, empty file, doc comment adjacency, registry mapping, adapter crash isolated per file, helpers, LIKE escaping |
 | `tests/integration/test_parsing.py` | Symbols/references stored with real parent FKs, file statuses and version stats; **only changed files re-parsed on a new commit**; adapter version bump re-parses on the same commit (rows replaced, not duplicated); crashing adapter fails one file only; outline/search API (ranking, kind filter, literal `_`/`%`, validation); **tenant isolation** |
+| `tests/unit/test_parsing_names.py` | Uses, names hidden by parameters, JSX, receiver types in Python, Java and C++, annotations incl. 5,000 nested brackets |
+| `tests/unit/test_graph_resolver.py` | Small multi-file projects in Python, TS, CommonJS, Java and C++: import forms, re-exports, inheritance, `self`/`super`, stated variable types, when a guess is allowed, cycles, edge limit |
+| `tests/integration/test_graph.py` | Edges stored with statistics; **an unchanged file's call follows a change elsewhere**; graph kept, rebuilt and invalidated at the right times; callers, impact with cycle and depth, folder graph, 409 before the graph exists, **tenant isolation** |
 | `tests/unit/test_chunker.py` | Whole-symbol chunks, module gaps, leading comments (not C preprocessor lines), headers, folded class summaries, balanced overlapping windows with full coverage, budget never exceeded (3 budgets), giant single line, namespaces/declarations, Markdown headings and fences, text fallback, empty files, chunk cap, hash determinism, estimator basics |
 | `tests/unit/test_embedding_providers.py` | Identifier tokenizer, fake determinism/normalisation/lexical similarity; OpenAI and Voyage request shapes, out-of-order responses, retries with Retry-After, long Retry-After deferred to the job, 5xx/network transient, 401 permanent without retry or body echo, malformed responses, defaults, key required, dimension limit, request grouping |
 | `tests/integration/test_chunking_embedding.py` | Chunks stored with symbols, every chunk embedded, HNSW index valid, **ANN query uses the partial index (`EXPLAIN`)**, **unchanged files reuse chunks and vectors across commits**, **cross-repository dedupe (zero provider calls)**, parser upgrade keeps chunk ids and vectors (**regression from the first CI run**), chunker change replaces only the changed chunk, budget stop then completion, provider outage retry keeps progress, idempotent model registration, chunks API + stats, tenant isolation |
@@ -57,12 +60,14 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 
 | Check | Status (2026-12-15) |
 |---|---|
-| Unit tests | 270 passed (Windows, Python 3.12) |
+| Unit tests | 350 passed (Windows, Python 3.12) |
 | ruff, ruff format, mypy --strict (`app` + `eval`) | Pass |
 | Migration SQL vs model DDL (0002-0006) | 0002-0005 compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK. 0006: generated-column expression and GIN index compared against the compiled model DDL; `alembic check` runs in CI |
 | Phase 5 against Postgres | All 68 integration tests green in CI (run 49477092524, commit `eb2395d`) |
 | Phase 8, local | 319 backend unit tests, ruff, mypy; 24 frontend unit and 16 mocked browser tests |
-| Phase 8, integration | **Not yet run** (12 new tests in `test_incremental.py`, migration 0008): need Postgres, so CI only |
+| Phase 8, CI | All four jobs green (run 49491019080): 319 unit, 95 integration, 16 mocked browser tests, 2 against the running stack |
+| Phase 9, local | 350 backend unit tests, ruff, mypy; 29 frontend unit and 18 mocked browser tests. The queries were only compiled, not run |
+| Phase 9, integration | **Not yet run** (12 new tests in `test_graph.py`, migration 0009): need Postgres, so CI only |
 | Phase 7, local | Backend: 319 unit tests, ruff, mypy. Frontend: 23 unit tests, 15 mocked browser tests (Chrome), types, lint, build. All mocked browser tests that existed then (14) also passed once under the production Content-Security-Policy |
 | Phase 7, CI | All four jobs green (run 49488640067): 319 unit, 83 integration, 15 mocked browser tests, both Docker images, 2 browser tests against the running stack |
 | Phase 6 | 318 unit and 83 integration tests green in CI (run 49481823275, commit `7ac089b`); no model/migration drift |
@@ -99,6 +104,24 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
   which also broke `/docs`; no test had asked for it.
 * **Not covered:** connecting a real GitHub repository through the worker from the browser; browsers
   other than Chromium; screen readers.
+
+## Code graph (Phase 9)
+
+How many references get a link, and how many links are right. Measured on 2026-12-15 by running parser and
+resolver without a database; "external" means defined outside the repository.
+
+| Repository | References | exact | likely | external | unresolved |
+|---|---|---|---|---|---|
+| FastAPI (1,134 files) | 27,350 | 9,584 | 13 | 13,207 | 4,546 |
+| RepoLens backend (162 files) | 11,857 | 4,278 | 34 | 4,774 | 2,771 |
+
+* **Correctness, by reading random samples:** about 80 exact links of these two repositories and 30 of a
+  TypeScript project: no wrong one found. 37 likely links: 34 right, 3 wrong or doubtful
+  (for example SQLAlchemy's `.label()` linked to our `ModelSpec.label`).
+* **This is a small manual check by the author of the resolver, not a benchmark.** It says little about
+  *missing* links, and Java and C++ were only tested on small examples.
+* Most unresolved references are built-in functions (`len`) and methods of values whose type is not stated
+  (`response.json()`).
 
 ## Retrieval benchmark
 

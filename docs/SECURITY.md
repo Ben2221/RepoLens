@@ -116,6 +116,16 @@ Accepted trade-offs (revisit later):
 | A previous user's data after sign-out | Cached data and running answers are dropped; other tabs are signed out too | `app.tsx` |
 | Faked client address against the per-IP limits | nginx overwrites `X-Forwarded-For`; Compose publishes the API port on this machine only | `nginx.conf`, `docker-compose.yml` |
 
+## Implemented (Phase 9: code graph)
+
+| Threat | Control | Where |
+|---|---|---|
+| Memory or table exhaustion by a hostile repository | Edges per version capped (`REPOLENS_GRAPH_MAX_EDGES`, marked `truncated`); references per file were capped before | `Resolver`, settings |
+| Endless resolution (import cycles, cyclic class hierarchies, deeply nested annotations) | Limits on re-export hops, visited classes, includes and annotation length; tested with cycles and 5,000 nested brackets | `resolver.py`, `python.py` |
+| Expensive impact queries | Depth at most 5, rows deduplicated per depth, 500 results, database statement timeout | `graph/service.py` |
+| Access to another user's code through symbol ids (they are sequential) | Every id is looked up inside a version of a repository the user owns; tested 404 for other users | `GraphService` |
+| Wildcards in the folder path | `startswith(..., autoescape=True)` | `GraphService.modules` |
+
 ## Planned
 
 | Threat | Mitigation | Phase |

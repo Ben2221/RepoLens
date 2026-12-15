@@ -17,6 +17,7 @@ are recorded once, not per instantiation.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import tree_sitter as ts
@@ -27,6 +28,7 @@ from app.modules.parsing.base import (
     Collector,
     Scope,
     TreeSitterAdapter,
+    VariableType,
     leading_comment,
     node_text,
 )
@@ -48,7 +50,8 @@ _FUNCTION_KINDS = frozenset({SymbolKind.FUNCTION, SymbolKind.METHOD, SymbolKind.
 
 
 class CppAdapter(TreeSitterAdapter):
-    version = 1
+    version = 2
+    bare_fields = True
     separator = "::"
 
     def __init__(self, language: ts.Language, languages: frozenset[str]) -> None:
@@ -68,6 +71,8 @@ class CppAdapter(TreeSitterAdapter):
         if t == "function_definition":
             idx = self._function(node, scope, out, declaration=False)
             return idx if idx is not None else scope
+        if t in ("declaration", "field_declaration", "parameter_declaration"):
+            _variables(node, scope, out)
         if t in ("declaration", "field_declaration"):
             if out.kind_of(scope) not in _FUNCTION_KINDS:  # skip locals inside bodies
                 self._function(node, scope, out, declaration=True)
@@ -215,6 +220,37 @@ class CppAdapter(TreeSitterAdapter):
                             ReferenceKind.INHERIT, _strip_template(node_text(base)), base, idx
                         )
         return idx
+
+
+_SMART_POINTER = re.compile(r"^(?:std::)?(?:unique_ptr|shared_ptr)<\s*(?:const\s+)?([\w:]+)\s*>$")
+
+
+def _variables(node: ts.Node, scope: Scope, out: Collector) -> None:
+    """``Repo repo(db);``, ``Repo* repo = ...``, ``const Repo& repo``."""
+    text = node_text(node.child_by_field_name("type"))
+    pointer = _SMART_POINTER.match(text)
+    declared = pointer[1] if pointer else _strip_template(text)
+    for declarator in node.children_by_field_name("declarator"):
+        decl: ts.Node | None = declarator
+        value: ts.Node | None = None
+        while decl is not None and decl.type not in ("identifier", "field_identifier"):
+            if decl.type == "init_declarator":
+                value = decl.child_by_field_name("value")
+            elif decl.type not in _WRAPPING_DECLARATORS:
+                decl = None  # a function, an array
+                break
+            decl = decl.child_by_field_name("declarator") or (
+                decl.named_children[-1] if decl.named_children else None
+            )
+        if decl is None:
+            continue
+        found: VariableType | None = None
+        if declared != "auto":
+            found = VariableType(declared, declared=True)
+        elif value is not None and value.type == "new_expression":
+            found = VariableType(_strip_template(node_text(value.child_by_field_name("type"))))
+        out.add_local(node_text(decl), scope)
+        out.add_type(node_text(decl), scope, found)
 
 
 def _function_declarator(decl: ts.Node | None) -> ts.Node | None:

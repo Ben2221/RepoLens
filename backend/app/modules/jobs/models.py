@@ -70,6 +70,7 @@ class JobStage(enum.StrEnum):
     PARSING = "parsing"
     CHUNKING = "chunking"
     EMBEDDING = "embedding"
+    LINKING = "linking"
     FINALIZING = "finalizing"
     DONE = "done"
 

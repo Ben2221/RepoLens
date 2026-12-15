@@ -12,6 +12,7 @@ import { RepositoriesPage } from "./pages/repositories";
 const RepositoryLayout = lazy(() => import("./pages/repository"));
 const FilesPage = lazy(() => import("./pages/files"));
 const SearchPage = lazy(() => import("./pages/search"));
+const GraphPage = lazy(() => import("./pages/graph"));
 const ChatPage = lazy(() => import("./pages/chat"));
 
 export function App() {
@@ -51,6 +52,7 @@ export function App() {
               <Route index element={<Navigate to="ask" replace />} />
               <Route path="files" element={<FilesPage />} />
               <Route path="search" element={<SearchPage />} />
+              <Route path="graph" element={<GraphPage />} />
               <Route path="ask/:conversationId?" element={<ChatPage />} />
             </Route>
           </Route>

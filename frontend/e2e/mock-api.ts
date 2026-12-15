@@ -238,6 +238,125 @@ async function answer(res: ServerResponse, conversation: S["ConversationOut"], q
   res.end();
 }
 
+// --- graph ---------------------------------------------------------------------------------
+
+const node = (id: number | null, name: string, path: string, start_line: number) => ({
+  id,
+  kind: id === null ? null : "function",
+  name,
+  qualified_name: name,
+  path,
+  start_line,
+});
+const HASH = node(1, "hash_password", "app/auth.py", 5);
+const VERIFY = node(2, "verify_password", "app/auth.py", 11);
+const ORDERS = node(null, "orders.py", "app/orders.py", 1);
+
+const hitOf = (s: typeof HASH): S["SymbolHit"] => ({
+  id: s.id ?? 0,
+  parent_id: null,
+  kind: "function",
+  name: s.name,
+  qualified_name: s.qualified_name,
+  start_line: s.start_line,
+  end_line: s.start_line + 1,
+  signature: null,
+  docstring: null,
+  metadata: {},
+  path: s.path,
+  language: "python",
+});
+
+function graph(res: ServerResponse, rest: string, query: URLSearchParams): unknown {
+  const version_id = randomUUID();
+  if (rest === "/graph/modules") {
+    const file = (path: string) => ({ path, kind: "file" as const, files: 1 });
+    const folder = (path: string, files: number) => ({ path, kind: "folder" as const, files });
+    const edge = (source: string, target: string, imports: number) => ({ source, target, imports });
+    const root = {
+      nodes: [
+        folder("app", 2),
+        folder("core", 3),
+        folder("docs", 1),
+        folder("infra", 4),
+        folder("web", 1),
+      ],
+      edges: [
+        edge("app", "core", 12),
+        edge("infra", "core", 4),
+        edge("web", "app", 3),
+        edge("app", "infra", 2),
+        edge("core", "infra", 1),
+      ],
+    };
+    const app = {
+      nodes: [file("app/auth.py"), file("app/orders.py")],
+      edges: [edge("app/orders.py", "app/auth.py", 1)],
+    };
+    const path = query.get("path") ?? "";
+    return json(res, 200, {
+      version_id,
+      path,
+      ...(path ? app : root),
+      truncated: false,
+    } satisfies S["ModuleGraphOut"]);
+  }
+
+  const [, view, id] = /^\/graph\/(symbols|impact)\/(\d+)$/.exec(rest) ?? [];
+  const symbol = [HASH, VERIFY].find((s) => s.id === Number(id));
+  if (!symbol) return problem(res, 404, "symbol_not_found");
+  if (view === "impact") {
+    const depth = Number(query.get("depth"));
+    const likely = query.get("include_likely") === "true";
+    const all: S["ImpactedNode"][] =
+      symbol === HASH
+        ? [
+            { ...VERIFY, depth: 1, resolution: "exact" },
+            { ...ORDERS, depth: 2, resolution: "likely" },
+          ]
+        : [{ ...ORDERS, depth: 1, resolution: "likely" }];
+    const items = all.filter((i) => i.depth <= depth && (likely || i.resolution === "exact"));
+    return json(res, 200, {
+      version_id,
+      symbol_id: Number(id),
+      max_depth: depth,
+      items,
+      files: new Set(items.map((i) => i.path)).size,
+      truncated: false,
+    } satisfies S["ImpactOut"]);
+  }
+  const call: Omit<S["GraphLink"], "node"> = {
+    kind: "call",
+    resolution: "exact",
+    path: "app/auth.py",
+    line: 12,
+    count: 1,
+  };
+  const incoming: S["GraphLink"][] =
+    symbol === HASH
+      ? [{ ...call, node: VERIFY }]
+      : [
+          {
+            ...call,
+            resolution: "likely",
+            path: "app/orders.py",
+            line: 40,
+            count: 3,
+            node: ORDERS,
+          },
+        ];
+  const outgoing: S["GraphLink"][] = symbol === VERIFY ? [{ ...call, node: HASH }] : [];
+  return json(res, 200, {
+    version_id,
+    commit_sha: SHA,
+    symbol: hitOf(symbol),
+    incoming,
+    outgoing,
+    incoming_total: incoming.length,
+    outgoing_total: outgoing.length,
+  } satisfies S["NeighborhoodOut"]);
+}
+
 // --- HTTP --------------------------------------------------------------------------------------
 
 async function readBody(req: IncomingMessage): Promise<Record<string, string>> {
@@ -373,6 +492,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<unknow
         commit_sha: SHA,
       } satisfies S["FileOut"]);
     }
+    if (rest.startsWith("/graph/")) return graph(res, rest, url.searchParams);
+    if (rest === "/symbols") {
+      const q = url.searchParams.get("q") ?? "";
+      return json(res, 200, {
+        version_id: randomUUID(),
+        items: [HASH, VERIFY].filter((s) => s.name.includes(q)).map(hitOf),
+      } satisfies S["SymbolSearchOut"]);
+    }
     if (rest === "/symbols/outline") {
       const symbols = path === "app/auth.py" ? SOURCES.slice(0, 2) : [];
       return json(res, 200, {
@@ -380,10 +507,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<unknow
         language: languageOf(path),
         parse_status: "parsed",
         commit_sha: SHA,
-        symbols: symbols.map((s, id) => {
+        symbols: symbols.map((s, index) => {
           const name = (s.symbol ?? "").split(" ")[0] ?? "";
           return {
-            id,
+            id: index + 1,
             parent_id: null,
             kind: "function",
             name,

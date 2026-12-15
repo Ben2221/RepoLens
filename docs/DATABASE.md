@@ -2,7 +2,7 @@
 
 PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 
-## Current state (Phase 8)
+## Current state (Phase 9)
 
 | Migration | Content |
 |---|---|
@@ -14,6 +14,7 @@ PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 | `0006` chunk full-text | SQL function `repolens_code_text(text)`; `code_chunks.tsv` (stored generated `tsvector`); GIN index `ix_code_chunks_tsv` |
 | `0007` conversations | `conversations`, `messages`, `message_citations`, `llm_usage` |
 | `0008` incremental | `ingestion_jobs.changes` (jsonb); `conversations.version_id` without `ON DELETE CASCADE` |
+| `0009` code graph | `resolved_edges`; `repository_versions.graph_version`; reference kind `use`; `linking` job stage |
 
 ### Phase 2 tables
 
@@ -89,7 +90,7 @@ tsv tsvector GENERATED ALWAYS AS (
 | Table | Key columns | Constraints / indexes |
 |---|---|---|
 | `code_symbols` | bigint identity id, `file_id`, `parent_id` (self FK), `kind`, `name`, `qualified_name`, line and byte ranges, `signature`, `docstring`, `extra` JSONB | CHECK kind, CHECK `1 <= start_line <= end_line`; `(file_id, start_line)` for outlines; GIN `gin_trgm_ops` on `name` for substring/fuzzy search; `(parent_id)` for the self-cascade |
-| `symbol_references` | `file_id`, `source_symbol_id` (enclosing symbol, NULL = file level), `kind` (import/call/inherit), `name` (last segment), `target` (as written), `line`, `extra` JSONB | CHECK kind; `(file_id)`, `(source_symbol_id)` |
+| `symbol_references` | `file_id`, `source_symbol_id` (enclosing symbol, NULL = file level), `kind` (import/call/inherit/use), `name` (last segment), `target` (as written), `line`, `extra` JSONB | CHECK kind; `(file_id)`, `(source_symbol_id)` |
 | `files` (new columns) | `parse_status` (parsed/partial/failed/NULL), `parser_version` smallint | CHECK status; CHECK both NULL or both set |
 
 Design notes:
@@ -100,8 +101,8 @@ Design notes:
   guaranteed by PostgreSQL.
 * **`extra`, not `metadata`.** `metadata` is reserved by SQLAlchemy's declarative base; the API
   still exposes the field as `metadata`.
-* **No index on `symbol_references.name` yet.** Its only consumer is graph resolution (Phase 9),
-  which will add the index together with the query that needs it.
+* **No index on `symbol_references.name`.** Graph resolution reads all references of a version and
+  looks names up in memory, so no query needs one.
 * **Trigram index is global, not per repository.** The GIN index finds candidate names across all
   tenants, then the `version_files` join filters to one version. Fine at MVP scale; if it becomes
   a hotspot, options are a composite `btree_gin (file_id, name)` index or partitioning (same
@@ -114,6 +115,22 @@ are never exposed alone in the API (always repository + path).
 Why `content` lives in Postgres: TOAST compresses large text transparently, and keeping source in
 the same database lets chunking/FTS read it transactionally. An object store becomes worthwhile
 only at much larger scale.
+
+### resolved_edges (Phase 9)
+
+| Column | Meaning |
+|---|---|
+| `version_id` | FK to `repository_versions`, `ON DELETE CASCADE` |
+| `kind` | `call`, `use`, `inherit`, `import` |
+| `source_file_id`, `source_symbol_id` | Where the reference is written; symbol NULL = top level of the file |
+| `target_file_id`, `target_symbol_id` | What it means; symbol NULL = the file (imports) |
+| `line`, `count` | First occurrence, number of occurrences (repeated references are one row) |
+| `resolution` | `exact` or `likely` (ADR-039). Unresolved references are counted, not stored |
+
+* **No foreign keys to files and symbols** (ADR-040). `repository_versions.graph_version` says whether a
+  version's edges are valid: NULL means not built, or a file was parsed again since.
+* **Indexes:** `(version_id, source_symbol_id)`, `(version_id, target_symbol_id)`, and `(version_id)
+  WHERE kind = 'import'` for the folder diagram.
 
 ### users
 
@@ -198,7 +215,7 @@ erDiagram
 | `embedding_models`, `chunk_embeddings` | 4 | Vectors keyed by `(chunk_id, model_id)` |
 | `conversations`, `messages`, `message_citations` | 6 | Chat history, pinned to a version |
 | `llm_usage` | 6 | Tokens spent per user, for the daily budget |
-| `resolved_edges` | 9 | Per-version resolved graph, with `resolution` = static / heuristic / unresolved |
+| `resolved_edges` | 9 | Per-version resolved graph, with `resolution` = exact / likely |
 
 ## Key design points
 
@@ -210,7 +227,8 @@ incremental indexing is a set difference of hashes.
 not shared across users in the MVP. Resources belonging to another user return 404.
 
 **Two-layer graph.** `symbol_references` is immutable per file; `resolved_edges` is computed per
-version because resolution depends on the other files in that version.
+version because resolution depends on the other files in that version: after a commit that only
+touches `repo.py`, an unchanged call in `service.py` can mean another function.
 
 ## Constraints and cascades
 

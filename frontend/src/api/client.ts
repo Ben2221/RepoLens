@@ -191,6 +191,10 @@ const MESSAGES: Record<string, string> = {
   repository_not_ready: "This repository has not finished indexing yet.",
   version_not_found: "This older version is no longer stored.",
   job_already_active: "Indexing is already running.",
+  graph_not_ready:
+    "This version has no graph yet. Choose Update in the repository list to build it.",
+  symbol_not_found: "This function or class is not in the current version. Find it by name.",
+  path_not_found: "This folder has no code in a language that RepoLens can analyze.",
   file_not_found: "This file is not in the indexed version.",
   answer_in_progress: "Still answering the previous question. Wait or stop it first.",
   token_budget_exceeded: "Daily question budget used up. It frees up over the next 24 hours.",

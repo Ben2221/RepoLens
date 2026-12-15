@@ -4,8 +4,8 @@ AI-powered repository intelligence: connect a GitHub repository and ask question
 architecture, data flow and dependencies. Every answer is grounded in the actual code, with file
 paths and line references.
 
-> **Status:** Phases 0-7 (through the web app) done and verified in CI. Phase 8 (incremental
-> re-indexing) is written; its database tests are waiting for CI.
+> **Status:** Phases 0-8 (the MVP) done and verified in CI. Phase 9 (code graph) is written; its
+> database tests are waiting for CI.
 > Answer quality with a real model has not been measured yet.
 > See [docs/ROADMAP.md](docs/ROADMAP.md).
 > Features listed below are *planned* unless marked done; nothing is claimed to work until it is tested.
@@ -22,8 +22,8 @@ paths and line references.
 | Hybrid code search: vector + full-text + symbol trigram, fused with RRF; filters; benchmark harness on FastAPI | Done (Phase 5) |
 | Source-grounded Q&A: streamed answers, server-validated citations, saved conversations; offline fake model by default, Claude API optional | Done (Phase 6) |
 | Web app: sign-in, repositories, file explorer, search, streamed chat whose citations open the marked lines | Done (Phase 7) |
-| Incremental re-indexing: only changed files are parsed and embedded, change report, garbage collection of old versions | Written (Phase 8), CI pending |
-| Dependency / call graph explorer | Planned (Phase 9) |
+| Incremental re-indexing: only changed files are parsed and embedded, change report, garbage collection of old versions | Done (Phase 8) |
+| Code graph: who calls, uses or extends a symbol, what a change can affect, imports between folders | Written (Phase 9), CI pending |
 
 ## Technology stack
 
@@ -37,7 +37,7 @@ flowchart LR
   UI[React SPA] -->|REST + SSE| API[FastAPI modular monolith]
   API --> PG[(PostgreSQL + pgvector)]
   API --> RD[(Redis)]
-  RD --> W[Celery workers<br/>ingest, parse, chunk, embed]
+  RD --> W[Celery workers<br/>ingest, parse, chunk, embed, link]
   W --> PG
   W --> GH[GitHub]
   API --> LLM[LLM provider]

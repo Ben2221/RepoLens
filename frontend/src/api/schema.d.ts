@@ -252,6 +252,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repositories/{repository_id}/graph/impact/{symbol_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Symbol Impact
+         * @description Everything that refers to a symbol directly or through other symbols.
+         */
+        get: operations["symbol_impact_api_v1_repositories__repository_id__graph_impact__symbol_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repositories/{repository_id}/graph/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Module Graph
+         * @description Files and folders inside a folder, and the imports between them.
+         */
+        get: operations["module_graph_api_v1_repositories__repository_id__graph_modules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repositories/{repository_id}/graph/symbols/{symbol_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Symbol Neighborhood
+         * @description What refers to a symbol, and what it refers to itself.
+         */
+        get: operations["symbol_neighborhood_api_v1_repositories__repository_id__graph_symbols__symbol_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repositories/{repository_id}/jobs": {
         parameters: {
             query?: never;
@@ -537,6 +597,11 @@ export interface components {
              */
             version_id?: string | null;
         };
+        /**
+         * EdgeKind
+         * @enum {string}
+         */
+        EdgeKind: "call" | "inherit" | "use" | "import";
         /** FileChunksOut */
         FileChunksOut: {
             /** Chunker Version */
@@ -584,6 +649,72 @@ export interface components {
             path: string;
             /** Symbols */
             symbols: components["schemas"]["SymbolOut"][];
+        };
+        /** GraphLink */
+        GraphLink: {
+            /** Count */
+            count: number;
+            kind: components["schemas"]["EdgeKind"];
+            /** Line */
+            line: number;
+            node: components["schemas"]["GraphNode"];
+            /** Path */
+            path: string;
+            resolution: components["schemas"]["Resolution"];
+        };
+        /**
+         * GraphNode
+         * @description A symbol, or the top-level code of a file (``id`` and ``kind`` are null).
+         */
+        GraphNode: {
+            /** Id */
+            id: number | null;
+            /** Kind */
+            kind: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Qualified Name */
+            qualified_name: string;
+            /** Start Line */
+            start_line: number;
+        };
+        /** ImpactOut */
+        ImpactOut: {
+            /** Files */
+            files: number;
+            /** Items */
+            items: components["schemas"]["ImpactedNode"][];
+            /** Max Depth */
+            max_depth: number;
+            /** Symbol Id */
+            symbol_id: number;
+            /** Truncated */
+            truncated: boolean;
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+        };
+        /** ImpactedNode */
+        ImpactedNode: {
+            /** Depth */
+            depth: number;
+            /** Id */
+            id: number | null;
+            /** Kind */
+            kind: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Qualified Name */
+            qualified_name: string;
+            resolution: components["schemas"]["Resolution"];
+            /** Start Line */
+            start_line: number;
         };
         /**
          * JobChanges
@@ -724,6 +855,62 @@ export interface components {
              */
             truncated: boolean;
         };
+        /** ModuleEdge */
+        ModuleEdge: {
+            /** Imports */
+            imports: number;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
+        /** ModuleGraphOut */
+        ModuleGraphOut: {
+            /** Edges */
+            edges: components["schemas"]["ModuleEdge"][];
+            /** Nodes */
+            nodes: components["schemas"]["ModuleNode"][];
+            /** Path */
+            path: string;
+            /** Truncated */
+            truncated: boolean;
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+        };
+        /** ModuleNode */
+        ModuleNode: {
+            /** Files */
+            files: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "folder" | "file";
+            /** Path */
+            path: string;
+        };
+        /** NeighborhoodOut */
+        NeighborhoodOut: {
+            /** Commit Sha */
+            commit_sha: string;
+            /** Incoming */
+            incoming: components["schemas"]["GraphLink"][];
+            /** Incoming Total */
+            incoming_total: number;
+            /** Outgoing */
+            outgoing: components["schemas"]["GraphLink"][];
+            /** Outgoing Total */
+            outgoing_total: number;
+            symbol: components["schemas"]["SymbolHit"];
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+        };
         /** Page[ConversationOut] */
         Page_ConversationOut_: {
             /** Items */
@@ -828,6 +1015,11 @@ export interface components {
             /** Size Kb */
             size_kb: number;
         };
+        /**
+         * Resolution
+         * @enum {string}
+         */
+        Resolution: "exact" | "likely";
         /** RetrieverOut */
         RetrieverOut: {
             /** Detail */
@@ -2070,6 +2262,196 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    symbol_impact_api_v1_repositories__repository_id__graph_impact__symbol_id__get: {
+        parameters: {
+            query?: {
+                depth?: number;
+                /** @description Also follow uncertain links */
+                include_likely?: boolean;
+                /** @description Defaults to the active version */
+                version?: string | null;
+            };
+            header?: never;
+            path: {
+                repository_id: string;
+                symbol_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpactOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    module_graph_api_v1_repositories__repository_id__graph_modules_get: {
+        parameters: {
+            query?: {
+                /** @description Folder; empty: the root */
+                path?: string;
+                /** @description Defaults to the active version */
+                version?: string | null;
+            };
+            header?: never;
+            path: {
+                repository_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleGraphOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    symbol_neighborhood_api_v1_repositories__repository_id__graph_symbols__symbol_id__get: {
+        parameters: {
+            query?: {
+                /** @description Defaults to the active version */
+                version?: string | null;
+            };
+            header?: never;
+            path: {
+                repository_id: string;
+                symbol_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NeighborhoodOut"];
                 };
             };
             /** @description Not Found */

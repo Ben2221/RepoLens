@@ -9,6 +9,7 @@ const STAGES = [
   ["parsing", "Parsing code"],
   ["chunking", "Splitting into passages"],
   ["embedding", "Building the search index"],
+  ["linking", "Linking calls to definitions"],
   ["finalizing", "Finishing"],
 ] as const;
 

@@ -59,7 +59,7 @@ def test_js_imports_cover_es_modules_commonjs_and_dynamic() -> None:
         ("a", "./reexport", {"module": "./reexport", "reexport": True}),
         ("b", "./reexport", {"module": "./reexport", "reexport": True, "alias": "c"}),
         ("*", "./all", {"module": "./all", "reexport": True, "wildcard": True}),
-        ("fs", "fs", {"module": "fs", "require": True}),
+        ("default", "fs", {"module": "fs", "require": True, "wildcard": True, "alias": "fs"}),
         ("lazy", "./lazy", {"module": "./lazy", "dynamic": True}),
     ]
 

@@ -259,6 +259,16 @@
         "title": "CreateConversationRequest",
         "type": "object"
       },
+      "EdgeKind": {
+        "enum": [
+          "call",
+          "inherit",
+          "use",
+          "import"
+        ],
+        "title": "EdgeKind",
+        "type": "string"
+      },
       "FileChunksOut": {
         "properties": {
           "chunker_version": {
@@ -433,6 +443,197 @@
           "symbols"
         ],
         "title": "FileOutlineOut",
+        "type": "object"
+      },
+      "GraphLink": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EdgeKind"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "node": {
+            "$ref": "#/components/schemas/GraphNode"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "resolution": {
+            "$ref": "#/components/schemas/Resolution"
+          }
+        },
+        "required": [
+          "kind",
+          "resolution",
+          "path",
+          "line",
+          "count",
+          "node"
+        ],
+        "title": "GraphLink",
+        "type": "object"
+      },
+      "GraphNode": {
+        "description": "A symbol, or the top-level code of a file (``id`` and ``kind`` are null).",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "qualified_name",
+          "path",
+          "start_line"
+        ],
+        "title": "GraphNode",
+        "type": "object"
+      },
+      "ImpactOut": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImpactedNode"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "max_depth": {
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "symbol_id": {
+            "title": "Symbol Id",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "symbol_id",
+          "max_depth",
+          "items",
+          "files",
+          "truncated"
+        ],
+        "title": "ImpactOut",
+        "type": "object"
+      },
+      "ImpactedNode": {
+        "properties": {
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "qualified_name": {
+            "title": "Qualified Name",
+            "type": "string"
+          },
+          "resolution": {
+            "$ref": "#/components/schemas/Resolution"
+          },
+          "start_line": {
+            "title": "Start Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "qualified_name",
+          "path",
+          "start_line",
+          "depth",
+          "resolution"
+        ],
+        "title": "ImpactedNode",
         "type": "object"
       },
       "JobChanges": {
@@ -789,6 +990,145 @@
         "title": "MessageOut",
         "type": "object"
       },
+      "ModuleEdge": {
+        "properties": {
+          "imports": {
+            "title": "Imports",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "imports"
+        ],
+        "title": "ModuleEdge",
+        "type": "object"
+      },
+      "ModuleGraphOut": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "path",
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "title": "ModuleGraphOut",
+        "type": "object"
+      },
+      "ModuleNode": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "folder",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "kind",
+          "files"
+        ],
+        "title": "ModuleNode",
+        "type": "object"
+      },
+      "NeighborhoodOut": {
+        "properties": {
+          "commit_sha": {
+            "title": "Commit Sha",
+            "type": "string"
+          },
+          "incoming": {
+            "items": {
+              "$ref": "#/components/schemas/GraphLink"
+            },
+            "title": "Incoming",
+            "type": "array"
+          },
+          "incoming_total": {
+            "title": "Incoming Total",
+            "type": "integer"
+          },
+          "outgoing": {
+            "items": {
+              "$ref": "#/components/schemas/GraphLink"
+            },
+            "title": "Outgoing",
+            "type": "array"
+          },
+          "outgoing_total": {
+            "title": "Outgoing Total",
+            "type": "integer"
+          },
+          "symbol": {
+            "$ref": "#/components/schemas/SymbolHit"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "commit_sha",
+          "symbol",
+          "incoming",
+          "outgoing",
+          "incoming_total",
+          "outgoing_total"
+        ],
+        "title": "NeighborhoodOut",
+        "type": "object"
+      },
       "Page_ConversationOut_": {
         "properties": {
           "items": {
@@ -1104,6 +1444,14 @@
         ],
         "title": "RepositoryOut",
         "type": "object"
+      },
+      "Resolution": {
+        "enum": [
+          "exact",
+          "likely"
+        ],
+        "title": "Resolution",
+        "type": "string"
       },
       "RetrieverOut": {
         "properties": {
@@ -3254,6 +3602,359 @@
         "summary": "Get File",
         "tags": [
           "repositories"
+        ]
+      }
+    },
+    "/api/v1/repositories/{repository_id}/graph/impact/{symbol_id}": {
+      "get": {
+        "description": "Everything that refers to a symbol directly or through other symbols.",
+        "operationId": "symbol_impact_api_v1_repositories__repository_id__graph_impact__symbol_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Repository Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "symbol_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Symbol Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": 3,
+              "maximum": 5,
+              "minimum": 1,
+              "title": "Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Also follow uncertain links",
+            "in": "query",
+            "name": "include_likely",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Also follow uncertain links",
+              "title": "Include Likely",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Defaults to the active version",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the active version",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImpactOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Symbol Impact",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
+    "/api/v1/repositories/{repository_id}/graph/modules": {
+      "get": {
+        "description": "Files and folders inside a folder, and the imports between them.",
+        "operationId": "module_graph_api_v1_repositories__repository_id__graph_modules_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Repository Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Folder; empty: the root",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Folder; empty: the root",
+              "maxLength": 1024,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Defaults to the active version",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the active version",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleGraphOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Module Graph",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
+    "/api/v1/repositories/{repository_id}/graph/symbols/{symbol_id}": {
+      "get": {
+        "description": "What refers to a symbol, and what it refers to itself.",
+        "operationId": "symbol_neighborhood_api_v1_repositories__repository_id__graph_symbols__symbol_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Repository Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "symbol_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Symbol Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Defaults to the active version",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the active version",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeighborhoodOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Symbol Neighborhood",
+        "tags": [
+          "graph"
         ]
       }
     },

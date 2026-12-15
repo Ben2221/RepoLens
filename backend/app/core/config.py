@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     max_symbols_per_file: int = Field(default=5_000, ge=1)
     max_references_per_file: int = Field(default=20_000, ge=1)
 
+    # --- Code graph ----------------------------------------------------------------
+    graph_max_edges: int = Field(default=500_000, ge=1)  # per version
+
     # --- Chunking ------------------------------------------------------------------
     chunk_max_tokens: int = Field(default=512, ge=64, le=4096)  # estimated tokens
     chunk_overlap_lines: int = Field(default=2, ge=0, le=50)

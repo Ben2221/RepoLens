@@ -56,7 +56,7 @@ from the repository root, `uv run` falls back to a global Python without the dep
 **Demo data without GitHub** (user plus indexed local folder):
 
 ```bash
-docker compose exec api python scripts/seed_demo.py --source app --name demo/repolens \
+docker compose exec api python scripts/seed_demo.py --source . --include app --name demo/repolens \
   --email e2e@example.com --password "correct horse battery"
 ```
 

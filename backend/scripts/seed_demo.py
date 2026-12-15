@@ -1,6 +1,6 @@
 """Create a user and index a local folder for them, without GitHub or a worker.
 
-    uv run python scripts/seed_demo.py --source app --name demo/repolens \\
+    uv run python scripts/seed_demo.py --source . --include app --name demo/repolens \\
         --email e2e@example.com --password "correct horse battery"
 
 Uses the production pipeline (like the benchmark) and needs a migrated database. For the
@@ -31,6 +31,7 @@ from eval.source import LocalSource
 def main() -> int:
     parser = argparse.ArgumentParser(description="Seed a demo user and repository")
     parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--include", nargs="*", default=[], help="only these folders of it")
     parser.add_argument("--name", required=True, help="shown as the repository name: owner/name")
     parser.add_argument("--email", required=True)
     parser.add_argument("--password", required=True)
@@ -50,7 +51,7 @@ def main() -> int:
                 )
                 s.commit()
         repo_id = 980_000_000 + zlib.crc32(args.name.encode()) % 1_000_000
-        source = LocalSource(args.source, [], full_name=args.name, repo_id=repo_id)
+        source = LocalSource(args.source, args.include, full_name=args.name, repo_id=repo_id)
         version_id = ingest(settings, sf, source, email=args.email)
         print(f"Indexed {args.source} as {args.name}, version {version_id}")
     finally:

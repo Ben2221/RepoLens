@@ -30,11 +30,13 @@ from __future__ import annotations
 import re
 import time
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, replace
 from typing import Any
 
 import tree_sitter as ts
 
 from app.modules.parsing.types import (
+    FUNCTION_KINDS,
     TYPE_KINDS,
     ParsedReference,
     ParsedSymbol,
@@ -50,6 +52,7 @@ MAX_NAME_LEN = 255
 MAX_TARGET_LEN = 500
 MAX_SIGNATURE_LEN = 500
 MAX_DOCSTRING_LEN = 2000
+MAX_TYPE_LEN = 500  # longer annotations are not interpreted
 
 _WS = re.compile(r"\s+")
 _READ_CHUNK = 64 * 1024
@@ -75,6 +78,16 @@ def collapse(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+@dataclass(frozen=True, slots=True)
+class VariableType:
+    """What the source says about a variable's type."""
+
+    text: str  # a type, or the function whose result is assigned
+    declared: bool = False  # an annotation, not deduced from the assigned value
+    alias: bool = False  # ``text`` is another variable: self.repo = repo
+    scope: int | None = None  # where that variable is visible, if not where this one is
+
+
 class Collector:
     """Accumulates symbols and references for one file, enforcing caps."""
 
@@ -84,10 +97,15 @@ class Collector:
         self.source = source
         self.separator = separator
         self.prefix = ""  # e.g. a Java package, prepended to top-level names
+        self.bare_fields = False  # Java, C++: ``repo`` can mean ``this.repo``
         self.symbols: list[ParsedSymbol] = []
         self.references: list[ParsedReference] = []
         self._max_symbols = max_symbols
         self._max_references = max_references
+        self._bound: set[str] = set()  # names bound by imports
+        self._locals: dict[int, set[str]] = {}  # function symbol -> parameters, variables
+        self._uses: dict[tuple[str, Scope], ts.Node] = {}
+        self._types: dict[Scope, dict[str, VariableType | None]] = {}
 
     # --- symbols -------------------------------------------------------------
 
@@ -169,6 +187,124 @@ class Collector:
             )
         )
 
+    # --- names --------------------------------------------------------------------
+
+    def bind(self, name: str) -> None:
+        """An import made ``name`` available in this file."""
+        self._bound.add(name)
+
+    def add_local(self, name: str, scope: Scope) -> None:
+        """``name`` is a parameter or variable of the enclosing function."""
+        if scope is not None and self.symbols[scope].kind in FUNCTION_KINDS:
+            self._locals.setdefault(scope, set()).add(name)
+
+    def add_type(self, name: str, scope: Scope, found: VariableType | None) -> None:
+        """Record the type of a variable; ``None`` when the source does not tell.
+
+        Names assigned directly in a class body are its fields, like ``self.name``.
+        A declared type wins; two different deduced types mean "unknown".
+        """
+        if self.in_type(scope):
+            name = f"self.{name}"
+        types = self._types.setdefault(scope, {})
+        if name not in types:
+            types[name] = found
+            return
+        known = types[name]
+        if known is not None and known.declared:
+            return
+        if (found is not None and found.declared) or known == found:
+            types[name] = found
+        else:
+            types[name] = None
+
+    def add_field_type(self, name: str, scope: Scope, found: VariableType | None) -> None:
+        """The same for ``self.name = ...`` inside a method."""
+        if found is not None and found.alias:
+            found = replace(found, scope=scope)
+        while scope is not None and not self.in_type(scope):
+            scope = self.symbols[scope].parent
+        if scope is not None:
+            self.add_type(name, scope, found)
+
+    def _type_of(self, name: str, scope: Scope, hops: int = 0) -> VariableType | None:
+        """``name``: a variable, or ``self.field``."""
+        is_field = name.startswith("self.")
+        while True:
+            types = self._types.get(scope, {})
+            key = name
+            if not is_field and self.in_type(scope):
+                key = f"self.{name}" if self.bare_fields else ""
+            if key in types:
+                found = types[key]
+                if found is not None and found.alias:
+                    origin = found.scope if found.scope is not None else scope
+                    return self._type_of(found.text, origin, hops + 1) if hops < 3 else None
+                return found
+            if scope is None or (not is_field and name in self._locals.get(scope, ())):
+                return None
+            if is_field and self.in_type(scope):
+                return None  # not a field of an outer class
+            scope = self.symbols[scope].parent
+
+    def _receiver(self, target: str, scope: Scope) -> str | None:
+        """The type of ``repo`` in ``repo.save`` or of ``self.repo`` in ``self.repo.save``."""
+        match = _RECEIVER.match(target)
+        if match is None:
+            return None
+        found = self._type_of(f"self.{match[2]}" if match[1] else match[2], scope)
+        if found is None or self._is_local(root_name(found.text), scope):
+            return None
+        return found.text
+
+    def add_use(self, target: str, node: ts.Node, scope: Scope) -> None:
+        """Remember a mention; :meth:`finish` decides whether it is worth storing."""
+        self._uses.setdefault((target, scope), node)
+
+    def finish(self) -> None:
+        """Needs the whole file: a name can be used above its definition.
+
+        * Calls through a parameter or variable are marked ``local``: they must not be
+          linked to a function of the same name elsewhere.
+        * Method calls on a variable whose type is written down (``repo: Repo``,
+          ``repo = Repo()``) get that type as ``receiver``.
+        * Mentions are kept (once per enclosing symbol) when the file defines or imports
+          the name. Everything else is variables, and would be most of the table.
+        """
+        for ref in self.references:
+            if ref.kind is ReferenceKind.CALL and self._is_local(root_name(ref.target), ref.source):
+                ref.metadata["local"] = True
+            if ref.kind is ReferenceKind.CALL:
+                receiver = self._receiver(ref.target, ref.source)
+                if receiver:
+                    ref.metadata["receiver"] = receiver
+        known = self._bound | {
+            s.name
+            for s in self.symbols
+            if s.parent is None or self.symbols[s.parent].kind not in TYPE_KINDS
+        }
+        for (target, scope), node in self._uses.items():
+            root = root_name(target)
+            if root in known and not self._is_local(root, scope):
+                if len(self.references) >= self._max_references:
+                    return
+                self.add_reference(ReferenceKind.USE, target, node, scope)
+
+    def _is_local(self, name: str, scope: Scope) -> bool:
+        while scope is not None:
+            if name in self._locals.get(scope, ()):
+                return True
+            scope = self.symbols[scope].parent
+        return False
+
+
+def root_name(target: str) -> str:
+    """``repo.save`` -> ``repo``"""
+    return re.split(r"\W", target, maxsplit=1)[0]
+
+
+_RECEIVER = re.compile(r"^(?:(self|this)(?:\.|->))?(\w+)(?:\.|->|\?\.)[\w~]+$")
+
 
 def _end_line(node: ts.Node) -> int:
     # A node ending at column 0 really ended on the previous line's newline.
@@ -214,6 +350,7 @@ class TreeSitterAdapter(ABC):
     #: stale results forever).
     version: int = 1
     separator: str = "."
+    bare_fields: bool = False
 
     def __init__(self, language: ts.Language) -> None:
         self._language = language
@@ -242,6 +379,7 @@ class TreeSitterAdapter(ABC):
             return ParseResult(ParseStatus.FAILED, detail="parse timeout")
 
         out = Collector(source, self.separator, max_symbols, max_references)
+        out.bare_fields = self.bare_fields
         error_nodes = 0
         truncated = False
         stack: list[tuple[ts.Node, Scope]] = [(tree.root_node, None)]
@@ -259,6 +397,7 @@ class TreeSitterAdapter(ABC):
             truncated = True
         except ParseTimeout:
             return ParseResult(ParseStatus.FAILED, detail="walk timeout")
+        out.finish()
 
         status = ParseStatus.PARTIAL if (error_nodes or truncated) else ParseStatus.PARSED
         return ParseResult(

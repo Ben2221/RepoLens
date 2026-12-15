@@ -4,7 +4,7 @@ import { useFile, useOutline, useTree } from "../api/queries";
 import { CodeView } from "../components/code-view";
 import { FileTree } from "../components/file-tree";
 import { ErrorNotice, Loading, Notice } from "../components/ui";
-import { fileUrl, formatLines, parseLines, plural } from "../lib/code";
+import { fileUrl, formatLines, graphUrl, parseLines, plural, symbolAt } from "../lib/code";
 import { useRepositoryContext } from "./repository";
 
 const SKIPPED: Record<string, string> = {
@@ -28,6 +28,16 @@ export default function FilesPage() {
   const tree = useTree(repository.id, version);
   const file = useFile(repository.id, version, path);
   const outline = useOutline(repository.id, version, path);
+
+  // Only in the current version: the graph page always shows that one.
+  const symbols = outline.data?.symbols ?? [];
+  const symbol =
+    marked && !isOld
+      ? symbolAt(
+          symbols.map((s) => ({ id: s.id, name: s.name, start: s.start_line, end: s.end_line })),
+          marked.start,
+        )
+      : undefined;
 
   const selectLine = (line: number, extend: boolean) => {
     const range =
@@ -80,6 +90,14 @@ export default function FilesPage() {
               <h2 className="font-mono text-sm wrap-anywhere">{path}</h2>
               {file.data?.line_count != null && (
                 <span className="text-muted text-sm">{plural(file.data.line_count, "line")}</span>
+              )}
+              {symbol && (
+                <Link
+                  className="text-sm underline underline-offset-2"
+                  to={graphUrl(repository.id, { symbol: String(symbol.id) })}
+                >
+                  Where is {symbol.name} used?
+                </Link>
               )}
             </div>
             {file.isPending && <Loading />}

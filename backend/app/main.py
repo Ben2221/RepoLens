@@ -23,6 +23,7 @@ from app.modules.auth.router import router as auth_router
 from app.modules.chunking.router import router as chunks_router
 from app.modules.conversations.router import router as conversations_router
 from app.modules.embeddings.providers import create_provider
+from app.modules.graph.router import router as graph_router
 from app.modules.health.router import router as health_router
 from app.modules.ingestion.github import GitHubClient
 from app.modules.jobs.queue import CeleryJobQueue
@@ -114,6 +115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_v1.include_router(auth_router)
     api_v1.include_router(repositories_router)
     api_v1.include_router(symbols_router)
+    api_v1.include_router(graph_router)
     api_v1.include_router(chunks_router)
     api_v1.include_router(search_router)
     api_v1.include_router(conversations_router)

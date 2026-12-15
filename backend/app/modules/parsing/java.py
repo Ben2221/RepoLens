@@ -20,6 +20,7 @@ from app.modules.parsing.base import (
     Collector,
     Scope,
     TreeSitterAdapter,
+    VariableType,
     leading_comment,
     node_text,
 )
@@ -39,7 +40,8 @@ _MODIFIER_WORDS = frozenset(
 
 class JavaAdapter(TreeSitterAdapter):
     languages = frozenset({"java"})
-    version = 1
+    version = 2
+    bare_fields = True
 
     def __init__(self) -> None:
         super().__init__(ts.Language(tsjava.language()))
@@ -80,6 +82,8 @@ class JavaAdapter(TreeSitterAdapter):
                 )
         elif t == "import_declaration":
             self._import(node, scope, out)
+        elif t in _VARIABLES:
+            _variables(node, scope, out)
         return scope
 
     def _def(
@@ -131,6 +135,39 @@ class JavaAdapter(TreeSitterAdapter):
             out.add_reference(ReferenceKind.IMPORT, path, node, scope, name="*", metadata=meta)
         else:
             out.add_reference(ReferenceKind.IMPORT, path, node, scope, metadata=meta)
+
+
+_VARIABLES = frozenset(
+    {
+        "field_declaration",
+        "local_variable_declaration",
+        "formal_parameter",
+        "enhanced_for_statement",
+        "resource",
+    }
+)
+
+
+def _variables(node: ts.Node, scope: Scope, out: Collector) -> None:
+    """Java writes the type of every variable down, except for ``var``."""
+    declared = _strip_generics(node_text(node.child_by_field_name("type")))
+    if node.type in ("field_declaration", "local_variable_declaration"):
+        declarators = node.children_by_field_name("declarator")
+    else:
+        declarators = [node]
+    for declarator in declarators:
+        name = node_text(declarator.child_by_field_name("name"))
+        if not name:
+            continue
+        found: VariableType | None = None
+        if declared and declared != "var":
+            found = VariableType(declared, declared=True)
+        else:
+            value = declarator.child_by_field_name("value")
+            if value is not None and value.type == "object_creation_expression":
+                found = VariableType(_strip_generics(node_text(value.child_by_field_name("type"))))
+        out.add_local(name, scope)
+        out.add_type(name, scope, found)
 
 
 def _modifiers(node: ts.Node) -> dict[str, Any]:

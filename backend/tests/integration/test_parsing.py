@@ -105,7 +105,7 @@ def test_ingestion_parses_supported_files(
         py = file_row(s, "app/service.py")
         js = file_row(s, "web/util.js")
         readme = file_row(s, "README.md")
-        assert (py.parse_status, py.parser_version) == ("parsed", 1)
+        assert (py.parse_status, py.parser_version) == ("parsed", 2)
         assert js.parse_status == "parsed"
         assert (readme.parse_status, readme.parser_version) == (None, None)
 
@@ -198,17 +198,17 @@ def test_adapter_upgrade_reparses_on_same_commit(
 
     python = deps.parsers.for_file("python", "x.py")
     assert python is not None
-    monkeypatch.setattr(python, "version", 2)
+    monkeypatch.setattr(python, "version", 99)
     assert run_job(sync_session_factory, deps, repo_id) == "succeeded"
     assert fake_github.downloads == 1  # same commit: no download
 
     with sync_session_factory() as s:
         py = file_row(s, "app/service.py")
-        assert py.parser_version == 2
+        assert py.parser_version == 99
         new_ids = symbol_ids(s, py.id)
         assert len(new_ids) == len(old_ids) and new_ids.isdisjoint(old_ids)  # replaced
         assert s.scalar(select(func.count()).select_from(CodeSymbol)) == total_before
-        assert file_row(s, "web/util.js").parser_version == 1  # untouched
+        assert file_row(s, "web/util.js").parser_version == 2  # untouched
 
 
 def test_crashing_adapter_fails_only_that_file(
@@ -227,7 +227,7 @@ def test_crashing_adapter_fails_only_that_file(
     assert run_job(sync_session_factory, deps, repo_id) == "succeeded"
     with sync_session_factory() as s:
         js = file_row(s, "web/util.js")
-        assert (js.parse_status, js.parser_version) == ("failed", 1)
+        assert (js.parse_status, js.parser_version) == ("failed", 2)
         assert symbol_ids(s, js.id) == set()
         assert file_row(s, "app/service.py").parse_status == "parsed"
         version = s.scalars(select(RepositoryVersion)).one()

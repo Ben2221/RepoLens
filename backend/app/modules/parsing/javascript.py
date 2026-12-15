@@ -9,12 +9,14 @@ initialised with a function (``const f = () => ...`` -- the dominant style in
 modern JS), and for TS interfaces, type aliases, enums and namespaces.
 
 References: ES imports, re-exports (``export {x} from "y"``), CommonJS
-``require("x")`` and dynamic ``import("x")``; calls and ``new``; ``extends``
-and ``implements``.
+``require("x")`` and dynamic ``import("x")``; calls, ``new`` and JSX elements
+(``<Button/>`` runs ``Button``); ``extends`` and ``implements``; and as *uses*
+any other mention of a name the file defines or imports (callbacks, types).
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import tree_sitter as ts
@@ -22,9 +24,11 @@ import tree_sitter_javascript as tsjs
 import tree_sitter_typescript as tsts
 
 from app.modules.parsing.base import (
+    MAX_TYPE_LEN,
     Collector,
     Scope,
     TreeSitterAdapter,
+    VariableType,
     leading_comment,
     node_text,
 )
@@ -44,7 +48,7 @@ _SIMPLE = {
 
 
 class JavaScriptAdapter(TreeSitterAdapter):
-    version = 1
+    version = 2
 
     def __init__(self, language: ts.Language, languages: frozenset[str]) -> None:
         super().__init__(language)
@@ -96,6 +100,14 @@ class JavaScriptAdapter(TreeSitterAdapter):
                 return self._def(
                     SymbolKind.METHOD, node, scope, out, name_node=name_node, body=value
                 )
+            field = node.child_by_field_name("name") or node.child_by_field_name("property")
+            out.add_field_type(node_text(field), scope, _variable_type(node))
+        elif t == "assignment_expression":
+            left = node.child_by_field_name("left")
+            if left is not None and left.type == "member_expression":
+                owner, name = node_text(left).rpartition(".")[::2]
+                if owner == "this":
+                    out.add_field_type(name, scope, _value_type(node.child_by_field_name("right")))
         elif t == "variable_declarator":
             value = node.child_by_field_name("value")
             name_node = node.child_by_field_name("name")
@@ -129,6 +141,17 @@ class JavaScriptAdapter(TreeSitterAdapter):
             self._import(node, scope, out)
         elif t == "export_statement" and node.child_by_field_name("source") is not None:
             self._reexport(node, scope, out)
+        elif t in ("jsx_opening_element", "jsx_self_closing_element"):
+            element = node.child_by_field_name("name")
+            # Lower-case names are HTML elements.
+            if element is not None and not node_text(element)[:1].islower():
+                out.add_reference(
+                    ReferenceKind.CALL, node_text(element), node, scope, metadata={"jsx": True}
+                )
+        elif t in ("identifier", "type_identifier", "shorthand_property_identifier"):
+            _mention(node, scope, out)
+        elif t == "shorthand_property_identifier_pattern":  # const { a } = ...
+            out.add_local(node_text(node), scope)
         return scope
 
     # --- definitions -----------------------------------------------------------
@@ -199,6 +222,8 @@ class JavaScriptAdapter(TreeSitterAdapter):
             module = _first_string_arg(node)
             if module is not None:
                 kind = "dynamic" if fn.type == "import" else "require"
+                if kind == "require" and _require_names(node, module, scope, out):
+                    return
                 out.add_reference(
                     ReferenceKind.IMPORT,
                     module,
@@ -214,7 +239,7 @@ class JavaScriptAdapter(TreeSitterAdapter):
         module = _string_value(node.child_by_field_name("source"))
         if module is None:
             return
-        base = {"module": module}
+        base: dict[str, Any] = {"module": module}
         clause = next((c for c in node.named_children if c.type == "import_clause"), None)
         if clause is None:  # import "./polyfill"
             out.add_reference(
@@ -223,6 +248,7 @@ class JavaScriptAdapter(TreeSitterAdapter):
             return
         for part in clause.named_children:
             if part.type == "identifier":  # default import
+                out.bind(node_text(part))
                 out.add_reference(
                     ReferenceKind.IMPORT,
                     module,
@@ -233,6 +259,7 @@ class JavaScriptAdapter(TreeSitterAdapter):
                 )
             elif part.type == "namespace_import":  # * as ns
                 alias = next((node_text(c) for c in part.named_children), None)
+                out.bind(alias or "")
                 out.add_reference(
                     ReferenceKind.IMPORT,
                     module,
@@ -272,7 +299,181 @@ class JavaScriptAdapter(TreeSitterAdapter):
         imported = node_text(spec.child_by_field_name("name"))
         alias = spec.child_by_field_name("alias")
         meta = {**base, **({"alias": node_text(alias)} if alias is not None else {})}
+        if "reexport" not in base:
+            out.bind(node_text(alias) if alias is not None else imported)
         out.add_reference(ReferenceKind.IMPORT, module, spec, scope, name=imported, metadata=meta)
+
+
+_BINDING_PARENTS = frozenset(
+    {"formal_parameters", "rest_pattern", "array_pattern", "object_pattern", "catch_clause"}
+)
+_NAME_FIELDS = {
+    "variable_declarator": "name",
+    "function_declaration": "name",
+    "function_expression": "name",
+    "generator_function_declaration": "name",
+    "class_declaration": "name",
+    "abstract_class_declaration": "name",
+    "interface_declaration": "name",
+    "type_alias_declaration": "name",
+    "enum_declaration": "name",
+    "internal_module": "name",
+    "type_parameter": "name",
+    "required_parameter": "pattern",
+    "optional_parameter": "pattern",
+    "arrow_function": "parameter",
+    "pair_pattern": "value",
+    "object_assignment_pattern": "left",
+    "assignment_pattern": "left",
+    "for_in_statement": "left",
+}
+_DECLARES_LOCAL = frozenset(
+    {
+        "variable_declarator",
+        "type_parameter",
+        "required_parameter",
+        "optional_parameter",
+        "arrow_function",
+        "pair_pattern",
+        "object_assignment_pattern",
+        "assignment_pattern",
+        "for_in_statement",
+    }
+)
+# Recorded elsewhere (imports, heritage, JSX), or not a mention at all.
+_HANDLED_PARENTS = frozenset(
+    {
+        "import_specifier",
+        "import_clause",
+        "namespace_import",
+        "export_specifier",
+        "class_heritage",
+        "extends_clause",
+        "implements_clause",
+        "extends_type_clause",
+        "jsx_opening_element",
+        "jsx_closing_element",
+        "jsx_self_closing_element",
+        "labeled_statement",
+        "break_statement",
+        "continue_statement",
+    }
+)
+
+
+def _mention(node: ts.Node, scope: Scope, out: Collector) -> None:
+    """Classify one identifier: binds a local name, is recorded already, or is a use."""
+    expr, parent = node, node.parent
+    while parent is not None and parent.type in ("member_expression", "nested_type_identifier"):
+        expr, parent = parent, parent.parent
+    if parent is None or parent.type in _HANDLED_PARENTS:
+        return
+    name = node_text(node)
+    if parent.type in _BINDING_PARENTS:
+        out.add_local(name, scope)
+        out.add_type(name, scope, None)
+        return
+    field = _NAME_FIELDS.get(parent.type)
+    if field is not None and parent.child_by_field_name(field) == expr:
+        value = parent.child_by_field_name("value") if field == "name" else None
+        is_symbol = value is not None and value.type in _FUNCTION_VALUES
+        if parent.type in _DECLARES_LOCAL and not is_symbol:
+            out.add_local(name, scope)
+            found = _variable_type(parent)
+            out.add_type(name, scope, found)
+            if any(c.type in ("accessibility_modifier", "readonly") for c in parent.children):
+                out.add_field_type(name, scope, found)  # constructor(private repo: Repo)
+        return
+    if (
+        parent.type == "generic_type"
+        and parent.parent is not None
+        and parent.parent.type in _HANDLED_PARENTS
+        and parent.child_by_field_name("name") == expr
+    ):
+        return  # implements Repo<T>
+    if (parent.type == "call_expression" and parent.child_by_field_name("function") == expr) or (
+        parent.type == "new_expression" and parent.child_by_field_name("constructor") == expr
+    ):
+        return
+    is_default = parent.type == "export_statement" or (  # export default name;
+        parent.type == "assignment_expression"
+        and node_text(parent.child_by_field_name("left")) == "module.exports"
+        and parent.child_by_field_name("right") == expr
+    )
+    if is_default and scope is None:
+        out.add_reference(
+            ReferenceKind.USE, node_text(expr), node, scope, metadata={"default_export": True}
+        )
+        return
+    out.add_use(node_text(expr), node, scope)
+
+
+_LITERALS = {"array": "Array", "string": "String", "template_string": "String", "regex": "RegExp"}
+_TS_TYPE = re.compile(r"^([A-Za-z_$][\w$.]*)\s*(?:<.*>)?$", re.S)
+
+
+def _variable_type(owner: ts.Node) -> VariableType | None:
+    """Type of the name bound by a declaration, a parameter or a class field."""
+    annotation = owner.child_by_field_name("type")
+    if annotation is not None:
+        text = node_text(annotation).removeprefix(":").strip()
+        options = [o.strip() for o in text.split("|") if o.strip() not in ("null", "undefined")]
+        if len(text) > MAX_TYPE_LEN or len(options) != 1 or "&" in options[0]:
+            return None
+        if options[0].endswith("[]"):
+            return VariableType("Array", declared=True)
+        match = _TS_TYPE.match(options[0])
+        if match is None or match[1] in ("any", "unknown", "object"):
+            return None
+        return VariableType(match[1], declared=True)
+    if owner.type in ("variable_declarator", "field_definition", "public_field_definition"):
+        return _value_type(owner.child_by_field_name("value"))
+    return None
+
+
+def _value_type(value: ts.Node | None) -> VariableType | None:
+    if value is None:
+        return None
+    if value.type in ("new_expression", "call_expression"):
+        field = "constructor" if value.type == "new_expression" else "function"
+        callee = value.child_by_field_name(field)
+        known = callee is not None and callee.type in _CALLEE_TYPES
+        return VariableType(node_text(callee)) if known else None
+    if value.type == "identifier":
+        return VariableType(node_text(value), alias=True)
+    literal = _LITERALS.get(value.type)
+    return VariableType(literal) if literal else None
+
+
+def _require_names(call: ts.Node, module: str, scope: Scope, out: Collector) -> bool:
+    """``const x = require(m)`` and ``const { a, b: c } = require(m)`` as named imports."""
+    declarator = call.parent
+    if declarator is None or declarator.type != "variable_declarator":
+        return False
+    pattern = declarator.child_by_field_name("name")
+    if pattern is None:
+        return False
+    names: list[tuple[str, str]] = []  # (exported name, local name)
+    if pattern.type == "identifier":
+        names.append(("default", node_text(pattern)))
+    elif pattern.type == "object_pattern":
+        for part in pattern.named_children:
+            if part.type == "shorthand_property_identifier_pattern":
+                names.append((node_text(part), node_text(part)))
+            elif part.type == "pair_pattern":
+                key, value = part.child_by_field_name("key"), part.child_by_field_name("value")
+                if value is not None and value.type == "identifier":
+                    names.append((node_text(key), node_text(value)))
+    for exported, local in names:
+        meta: dict[str, Any] = {"module": module, "require": True}
+        if exported == "default":
+            meta["wildcard"] = True  # the whole module object, or its single export
+        if exported != local:
+            meta["alias"] = local
+        if scope is None:
+            out.bind(local)
+        out.add_reference(ReferenceKind.IMPORT, module, call, scope, name=exported, metadata=meta)
+    return bool(names)
 
 
 def _type_name(node: ts.Node) -> str:

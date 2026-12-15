@@ -7,6 +7,7 @@ Flow for one job::
           -> stream archive -> filter/classify -> persist files in batches
           -> parse changed files (tree-sitter; symbols + references, batched)
     -> chunk changed files -> embed chunks without a vector (deduped by hash)
+    -> link references to definitions (edges of the whole version)
     -> finalize (version ready + repository.active_version_id) in ONE transaction
 
 Correctness properties
@@ -58,6 +59,7 @@ from app.modules.embeddings.stage import (
     store_embeddings,
     version_embedding_stats,
 )
+from app.modules.graph.stage import graph_stats, is_linked, resolve_version, store_edges
 from app.modules.ingestion.archive import ArchiveLimits, ArchiveStats, iter_archive
 from app.modules.ingestion.errors import (
     IngestionError,
@@ -350,6 +352,7 @@ class _Run:
         self._parse(version_id)
         self._chunk(version_id)
         self._embed(version_id)
+        self._link(version_id)
 
     # --- steps ---
 
@@ -624,6 +627,31 @@ class _Run:
         finally:
             provider.close()
 
+    def _link(self, version_id: uuid.UUID) -> None:
+        self._stage(JobStage.LINKING)
+        with self.deps.session_factory() as session:
+            if is_linked(session, version_id):
+                return
+        resolver = resolve_version(
+            self.deps.session_factory,
+            version_id,
+            max_edges=self.s.graph_max_edges,
+            heartbeat=lambda: self._heartbeat_if_due(JobStage.LINKING),
+        )
+        stats = {"graph": graph_stats(resolver)}
+        with self.deps.session_factory() as session:
+            _fenced_update(session, self.claim, heartbeat_at=self.deps.clock())
+            store_edges(session, version_id, resolver.edges)
+            session.execute(
+                update(RepositoryVersion)
+                .where(RepositoryVersion.id == version_id)
+                .values(stats=RepositoryVersion.stats.op("||")(literal(stats, JSONB)))
+            )
+            # Again: writing many edges takes a while, and the lease counts from here.
+            _fenced_update(session, self.claim, heartbeat_at=self.deps.clock())
+            session.commit()
+        self._last_beat = time.monotonic()
+
     def _heartbeat_if_due(self, stage: JobStage) -> None:
         if time.monotonic() - self._last_beat >= HEARTBEAT_EVERY_S:
             self._stage(stage)
@@ -729,7 +757,12 @@ class _Run:
         report = dict(self.embed_report)
         model_id = report.pop("model_id")
         embedded = version_embedding_stats(session, version_id, model_id) if model_id else 0
+        # Written by the linking stage, which is skipped when nothing changed.
+        stats = session.scalar(
+            select(RepositoryVersion.stats).where(RepositoryVersion.id == version_id)
+        )
         return {
+            "graph": (stats or {}).get("graph"),
             "parsing": version_parse_stats(session, version_id),
             "chunking": chunking,
             "embedding": {

@@ -14,6 +14,7 @@ const TABS = [
   ["ask", "Ask"],
   ["search", "Search"],
   ["files", "Files"],
+  ["graph", "Graph"],
 ] as const;
 
 export default function RepositoryLayout() {

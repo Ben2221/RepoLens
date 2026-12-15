@@ -222,8 +222,22 @@ data: {"citations": ["C1"], "invalid_citations": 0, "truncated": false, "model":
 Message `status`: `streaming`, `complete`, `failed` (see `error_code`), `cancelled`. Only `complete`
 answers are used as context for later questions.
 
-## Planned endpoints
+### Code graph (Phase 9)
 
-| Method | Path | Phase |
+All take an optional `version`. Symbol ids come from the symbol endpoints and belong to one version.
+
+| Method | Path | Response |
 |---|---|---|
-| GET | `/api/v1/repositories/{id}/graph/symbols/{sid}`, `/graph/modules`, `/graph/impact/{sid}` | 9 |
+| GET | `/api/v1/repositories/{id}/graph/symbols/{symbol_id}` | `{symbol, incoming[], outgoing[], incoming_total, outgoing_total}`. A link has `kind` (`call`, `use`, `inherit`), `resolution`, `path` + `line` of the first occurrence, `count`, and `node` (the other end). At most 200 links per direction |
+| GET | `/api/v1/repositories/{id}/graph/impact/{symbol_id}?depth=&include_likely=` | `{items[], files, max_depth, truncated}`: everything that refers to the symbol directly (`depth` 1) or through others, nearest first. For a class, its members count too. `depth` 1-5 (default 3); at most 500 items |
+| GET | `/api/v1/repositories/{id}/graph/modules?path=` | `{nodes[], edges[], truncated}`: the folders and files directly inside `path` and the imports between them. `imports` counts pairs of files. At most 40 nodes, the best connected ones |
+
+* `resolution`: `exact` follows the language's naming rules; `likely` means the variable's type is unknown
+  and only one visible class has such a method (ADR-039). An item of the impact list is `exact` if some path
+  to it uses only exact links.
+* A node with `id: null` is code at the top level of the file.
+* **What is missing is not shown as missing:** calls through dynamic dispatch, reflection or a framework have
+  no link. `stats.graph.references` of a version counts `exact`, `likely`, `external` (defined outside the
+  repository) and `unresolved` references.
+* Errors: `404 symbol_not_found`, `404 path_not_found`, `409 graph_not_ready` (the version was indexed
+  before the graph existed, or a newer parser has replaced its symbols: sync the repository).

@@ -33,6 +33,12 @@ class ReferenceKind(enum.StrEnum):
     IMPORT = "import"  # import / #include / require()
     CALL = "call"  # function or method call, constructor call (``new``)
     INHERIT = "inherit"  # extends / implements / base class
+    # Mentioned without being called: callbacks, decorators, type annotations.
+    # Python and JS/TS only, and only names the file defines or imports.
+    USE = "use"
+
+
+FUNCTION_KINDS = frozenset({SymbolKind.FUNCTION, SymbolKind.METHOD, SymbolKind.CONSTRUCTOR})
 
 
 class ParseStatus(enum.StrEnum):

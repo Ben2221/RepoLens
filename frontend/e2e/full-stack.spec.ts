@@ -28,6 +28,13 @@ test("sign in, search, ask, follow a citation, reload, delete", async ({ page })
     .click();
   await expect(page.locator("[data-marked]").first()).toBeVisible();
 
+  await page.getByRole("link", { name: "Graph", exact: true }).click();
+  await page.getByLabel("Find a function or class").fill("CitationFilter");
+  await page.getByRole("button", { name: "Find" }).click();
+  await page.getByRole("link", { name: "CitationFilter", exact: true }).click();
+  const usedBy = page.getByRole("region", { name: "Used by" });
+  await expect(usedBy.getByText("calls it").first()).toBeVisible();
+
   await page.getByRole("link", { name: "Ask", exact: true }).click();
   const question = "How does CitationFilter handle split markers?";
   await page.getByLabel("Question").fill(question);
