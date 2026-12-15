@@ -148,4 +148,6 @@ def test_load_runner_copies_tenants_and_keeps_results(
     )
     assert alone["vector_recall"] == three["vector_recall"] == 1.0
     assert "| 3 |" in report
-    assert "Execution Time" in alone["slowest_plan"]
+    # Inlined, these two were computed once per scored row: 2 seconds for one search.
+    for step in ("CTE total", "CTE scored", "CTE weighted"):
+        assert step in alone["slowest_plan"]

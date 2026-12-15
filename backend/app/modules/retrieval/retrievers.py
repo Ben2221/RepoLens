@@ -143,6 +143,9 @@ async def vector_search(
 # occurrences with falling weight, which is the saturation BM25 has too. No length
 # normalisation: chunks have a maximum size, and dividing by length favoured tiny ones.
 # Measured effect: docs/TESTING.md and ADR-041.
+#
+# MATERIALIZED is essential here, not a detail. The planner expects one scored row, gets
+# thousands, and would otherwise count the version's chunks again for each of them.
 FULLTEXT_SQL = """
 WITH lex AS MATERIALIZED (
   SELECT word_no, to_tsquery('simple', lexeme) AS term
@@ -162,7 +165,7 @@ matched AS MATERIALIZED (
   JOIN files f ON f.id = c.file_id
   WHERE c.tsv @@ q.query AND vf.version_id = :version_id {filters}
 ),
-total AS (
+total AS MATERIALIZED (
   SELECT count(*) AS n
   FROM code_chunks c
   JOIN version_files vf ON vf.file_id = c.file_id
@@ -173,7 +176,7 @@ scored AS MATERIALIZED (
   SELECT m.id, lex.word_no, ts_rank(m.tsv, lex.term) AS tf
   FROM matched m JOIN lex ON m.tsv @@ lex.term
 ),
-weighted AS (
+weighted AS MATERIALIZED (
   SELECT d.word_no, ln(1 + (total.n - d.df + 0.5)::float8 / (d.df + 0.5)::float8) AS idf
   FROM total, (SELECT word_no, count(*) AS df FROM scored GROUP BY word_no) d
 )

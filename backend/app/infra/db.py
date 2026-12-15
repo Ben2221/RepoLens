@@ -70,9 +70,6 @@ def create_api_engine(settings: Settings) -> AsyncEngine:
             "server_settings": {
                 "statement_timeout": str(settings.db_statement_timeout_ms),
                 "application_name": "repolens-api",
-                # Compiling a plan costs more than it saves on queries of a few milliseconds,
-                # and the planner's cost estimates for full-text search are far too high.
-                "jit": "off",
             }
         },
     )

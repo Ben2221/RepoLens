@@ -4,9 +4,8 @@ AI-powered repository intelligence: connect a GitHub repository and ask question
 architecture, data flow and dependencies. Every answer is grounded in the actual code, with file
 paths and line references.
 
-> **Status:** Phases 0-10 (MVP, code graph, evaluation) done and verified in CI. Phase 11 (private
-> repositories, row-level security, deployment) is written; its database and deployment tests are
-> waiting for CI. Answer quality has not been measured: that needs a Claude API key.
+> **Status:** All planned phases (0-11) are done and verified in CI. Not tried yet: a real GitHub App, a
+> public server, and answer quality, which needs a Claude API key to measure.
 >
 > There is no public demo.
 
@@ -29,7 +28,7 @@ paths and line references.
 | Incremental re-indexing: only changed files are parsed and embedded, change report, garbage collection of old versions | Done (Phase 8) |
 | Code graph: who calls, uses or extends a symbol, what a change can affect, imports between folders | Done (Phase 9) |
 | Better ranking (rare words count more), local embeddings without an API key, optional reranker, callers and callees as context for answers; benchmarks for search, answers and load | Done (Phase 10) |
-| Private repositories through a GitHub App, row-level security in Postgres, production setup with TLS, backup and restore | Written (Phase 11), CI pending |
+| Private repositories through a GitHub App, row-level security in Postgres, production setup with TLS, backup and restore | Done (Phase 11) |
 
 ## Technology stack
 

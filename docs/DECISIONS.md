@@ -428,8 +428,9 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   (another system to run and keep in sync).
 * **Result:** held-out MRR@10 of full-text search 0.484 to 0.675, of hybrid search 0.630 to 0.727.
 * **Consequences:** Every matching row is scored, so latency grows with the number of matches in a version. The first
-  form of the query was about 20 times slower than its predecessor; `eval.load` found that after the merge,
-  the benchmark's own latency column would have shown it too (TESTING.md, "Load and scale"). Scores of different
+  form of the query was about 20 times slower than its predecessor, because the planner repeated a count for every
+  scored row. The steps are now `MATERIALIZED`; the first fix was a guess and did not help, the recorded query plan
+  showed the cause (TESTING.md, "Load and scale"). Scores of different
   versions are not comparable.
 
 ## ADR-042: Local embedding model as an option; fake vectors do not vote (Phase 10)
@@ -489,8 +490,8 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   reached by joining `version_files`, which is covered.
 * **Alternatives:** policies everywhere with an owner column on every table (copies of the owner, and the index problem
   stays); a schema or database per user (migrations multiply).
-* **Consequences:** One more short query per transaction; its effect shows in the API part of `eval.load`, which is
-  not measured yet. A new table without a grant is unreadable to the API, and a test reports it.
+* **Consequences:** One more short query per transaction, about half a millisecond per request in `eval.load`
+  (TESTING.md). A new table without a grant is unreadable to the API, and a test reports it.
 
 ## ADR-047: One server with Docker Compose (Phase 11)
 

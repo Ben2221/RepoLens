@@ -75,7 +75,7 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | Phase 10, local | 366 backend unit tests, ruff, mypy; 29 frontend unit and 18 mocked browser tests. The local embedding model and the reranker were run once for real. New SQL was only parsed with Postgres's grammar, not run |
 | Phase 10, CI | All jobs green (run 49509236451, commit `78e31e3`): 366 unit, 114 integration, 29 frontend unit, 18 mocked browser tests, 2 against the running stack; no drift. Benchmark run 49509236526, load run 49509236556: results below |
 | Phase 11, local | 384 backend unit tests, ruff, mypy; 29 frontend unit and 20 mocked browser tests. Migration and full-text SQL only parsed with Postgres's grammar |
-| Phase 11, CI | **Not yet run**: 12 new integration tests, the `deployment` job, the speed of the repaired full-text query |
+| Phase 11, CI | All five jobs green (run 49515885691, commit `e800f9b`): 384 unit, 126 integration, 29 frontend unit, 20 mocked browser tests, 2 against the running stack, and the production setup with backup, data loss and restore; no drift. Search quality unchanged (run 49515885367). The second fix of the slow full-text query is **not yet measured** |
 | GitHub App | Tested against mocked HTTP and a fake; **never against GitHub itself** |
 | Answer quality | **Not measured**: `answers.yml` needs an Anthropic API key |
 | Phase 7, local | Backend: 319 unit tests, ruff, mypy. Frontend: 23 unit tests, 15 mocked browser tests (Chrome), types, lint, build. All mocked browser tests that existed then (14) also passed once under the production Content-Security-Policy |
@@ -358,12 +358,24 @@ No request failed.
 * **Other people's data costs little:** 50 times more rows added 23 % to full-text search and about 3 ms each
   to the others. In the large database the planner did not use the HNSW index but compared
   the version's own vectors exactly, hence the recall of 1.000.
-* **The new full-text query is a regression.** Before Phase 10 its median was 7 ms (run 49481823324); now it is
-  20 times that, and search stops growing at about 10 requests per second. Suspected cause: the stored `tsvector` was
-  unpacked again for every word of the question, three times per matching chunk, and perhaps just-in-time
-  compilation. The query now unpacks each vector once and scores it once, and the API turns the compiler off.
-  The formula is the same. **Whether this fixes it is not known until the next load run**, whose report also contains
-  the plan of the slowest query.
+* **The new full-text query was a regression.** Before Phase 10 its median was 7 ms (run 49481823324); now it was
+  20 times that, and search stopped growing at about 10 requests per second.
+
+**First attempt, wrong.** Without a database at hand we guessed that the stored `tsvector` was unpacked too often, and
+changed the query accordingly. Run 49515885385 (commit `e800f9b`) showed no gain: full-text p50 / p95 238.5 / 563.4 ms
+alone and 630.5 / 1,506.3 ms with 50 copies.
+
+**The cause,** from the plan of the slowest query that this run recorded: the planner expected one scored row and got
+3,607. For each of them it counted all chunks of the version again: 3,607 times 0.6 ms, 2.2 of 2.25 seconds. Finding and
+scoring the matches took about 10 ms.
+
+**The fix** marks the counts as `MATERIALIZED`, so they are computed once. A test checks the plan for it. From the plan
+we expect roughly 10 ms alone, and 60 to 70 ms for such a query next to 50 copies, because the index returns everybody's
+matches (94,300 rows) before the version is applied. **Not measured yet.**
+
+**Row-level security** came with the same run. With one client and no copies, symbol search went from 212.9 to 196.2
+requests per second (p50 4.6 to 5.0 ms) and impact from 179.3 to 161.7 (5.5 to 6.2 ms). That fits one more short
+query per transaction, but the runs used different machines, so it is an indication, not a measurement.
 
 ## Running
 
