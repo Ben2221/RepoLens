@@ -204,6 +204,14 @@ def test_private_code_and_hosted_models_need_consent() -> None:
     assert make_settings(**hosted, allow_private_code_to_ai_providers=True).github_app_enabled
 
 
+def test_ollama_needs_consent_only_for_its_cloud_models() -> None:
+    local = APP_SETTINGS | {"llm_provider": "ollama"}
+    assert make_settings(**local).github_app_enabled
+    for model in ("gpt-oss:120b-cloud", "kimi-k2:cloud"):
+        with pytest.raises(ValueError, match="ALLOW_PRIVATE_CODE_TO_AI_PROVIDERS"):
+            make_settings(**local, ollama_model=model)
+
+
 def test_production_needs_https() -> None:
     production = APP_SETTINGS | {"env": "production", "secret_key": "x" * 40}
     with pytest.raises(ValueError, match="https"):

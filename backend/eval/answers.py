@@ -6,7 +6,7 @@ check every statement against the sources.
         --source ../fastapi-src --dataset eval/datasets/fastapi-0.140.0-answers.json
 
 **Costs money** (two model calls per question; the report shows the tokens) and sends
-code of the indexed repository to Anthropic. With the fake model there is no judge, and
+code of the indexed repository to Anthropic. With the other models there is no judge, and
 only the counts that need no judgement are reported.
 
 The judge splits an answer into statements and names the sources that support each one.

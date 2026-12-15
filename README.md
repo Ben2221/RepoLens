@@ -95,6 +95,20 @@ code that search found. For real answers set `REPOLENS_LLM_PROVIDER=anthropic` a
 `ant auth login`, or set `REPOLENS_ANTHROPIC_API_KEY` (needed in Docker). This uses the Claude API:
 it is billed per token, and the question, recent chat turns and retrieved code are sent to Anthropic.
 
+To run a model on your own machine instead, free and without sending code anywhere, install
+[Ollama](https://ollama.com), then:
+
+```bash
+ollama pull qwen2.5-coder:1.5b         # 1 GB
+export REPOLENS_LLM_PROVIDER=ollama    # PowerShell: $env:REPOLENS_LLM_PROVIDER = "ollama"
+```
+
+Larger models answer better (`REPOLENS_OLLAMA_MODEL=qwen2.5-coder:7b`, 4.7 GB). Small ones make more
+mistakes and forget citations. Without a graphics card, reading the code takes most of the time: give
+the model less of it with `REPOLENS_ANSWER_CONTEXT_TOKENS=2500`, and raise `REPOLENS_ANSWER_DEADLINE_S`
+if answers end with `llm_timeout`. With Docker Compose on Linux, Ollama must also listen outside
+localhost (`OLLAMA_HOST`); keep that port closed to the network, because Ollama has no login.
+
 ## Testing
 
 ```bash

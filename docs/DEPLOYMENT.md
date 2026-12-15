@@ -50,7 +50,8 @@ install the App on the account or organization that owns the repository, and cho
 
 If an AI provider is configured (OpenAI, Voyage or Anthropic), the server does not start until
 `REPOLENS_ALLOW_PRIVATE_CODE_TO_AI_PROVIDERS=true` confirms that private code may be sent to it. The local
-embedding model keeps code on the server.
+embedding model keeps code on the server, and so does a model on your own Ollama server. Ollama's `cloud` models
+run on ollama.com and need the same confirmation.
 
 For local development, the callback URL is `http://localhost:5173/github/callback` and the variables go into `.env`.
 

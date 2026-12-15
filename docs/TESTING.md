@@ -78,6 +78,7 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | Phase 11, CI | All five jobs green (run 49515885691, commit `e800f9b`): 384 unit, 126 integration, 29 frontend unit, 20 mocked browser tests, 2 against the running stack, and the production setup with backup, data loss and restore; no drift. Search quality unchanged (run 49515885367). All workflows green again after the fix of the slow full-text query (CI run 49518554133, commit `5b423cc`) |
 | GitHub App | Tested against mocked HTTP and a fake; **never against GitHub itself** |
 | Answer quality | **Not measured**: `answers.yml` needs an Anthropic API key |
+| Ollama provider | Unit tests against mocked HTTP; **never run against a real Ollama server** |
 | Phase 7, local | Backend: 319 unit tests, ruff, mypy. Frontend: 23 unit tests, 15 mocked browser tests (Chrome), types, lint, build. All mocked browser tests that existed then (14) also passed once under the production Content-Security-Policy |
 | Phase 7, CI | All four jobs green (run 49488640067): 319 unit, 83 integration, 15 mocked browser tests, both Docker images, 2 browser tests against the running stack |
 | Phase 6 | 318 unit and 83 integration tests green in CI (run 49481823275, commit `7ac089b`); no model/migration drift |

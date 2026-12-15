@@ -12,7 +12,8 @@ makes natural-language questions work.
 
 ``--answer`` also streams an answer with validated citations. The default fake model
 only lists the code that was found; REPOLENS_LLM_PROVIDER=anthropic asks Claude (billed
-per token; the retrieved code is sent to Anthropic).
+per token; the retrieved code is sent to Anthropic); REPOLENS_LLM_PROVIDER=ollama asks a
+model on this machine (free; needs Ollama and `ollama pull qwen2.5-coder:1.5b`).
 """
 
 from __future__ import annotations

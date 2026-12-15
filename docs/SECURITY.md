@@ -102,7 +102,7 @@ Accepted trade-offs (revisit later):
 | Cost exhaustion | Questions per minute and tokens per 24 hours per user; usage survives deleting conversations; one answer at a time per conversation; limits on context, output and time; the model is stopped when the client leaves | `service.py`, `answer.py` |
 | Cross-tenant access | Conversations are looked up by `user_id` (others get 404); the search uses the version pinned after an ownership check | `ConversationService` |
 | Provider error details leaking | Clients get a stable code; provider messages are neither returned nor logged (they can echo the prompt) | `llm.py` |
-| Data sent to third parties | With `anthropic`, the question, recent turns and retrieved code of public repositories go to Anthropic. The default `fake` provider sends nothing. Private repositories need explicit consent (Phase 11) | by design |
+| Data sent to third parties | With `anthropic`, the question, recent turns and retrieved code of public repositories go to Anthropic. The default `fake` provider sends nothing; `ollama` sends them only to the configured address, except that Ollama's `cloud` models run on ollama.com and count as a third party. Private repositories need explicit consent (Phase 11) | by design |
 | Unsafe Markdown in answers | Answers are untrusted text. The API returns them unchanged; the web app renders them under the rules of Phase 7 below | `components/answer.tsx` |
 
 ## Implemented (Phase 7: web app)

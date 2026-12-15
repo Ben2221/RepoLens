@@ -66,10 +66,16 @@ services:
       # Taken from the shell or ./.env; "fake" needs no key.
       REPOLENS_LLM_PROVIDER: ${REPOLENS_LLM_PROVIDER:-fake}
       REPOLENS_ANTHROPIC_API_KEY: ${REPOLENS_ANTHROPIC_API_KEY:-}
+      # "ollama": by default the Ollama that runs on this machine, outside Docker.
+      REPOLENS_OLLAMA_URL: ${REPOLENS_OLLAMA_URL:-http://host.docker.internal:11434}
+      REPOLENS_OLLAMA_MODEL: ${REPOLENS_OLLAMA_MODEL:-qwen2.5-coder:1.5b}
+      REPOLENS_ANSWER_CONTEXT_TOKENS: ${REPOLENS_ANSWER_CONTEXT_TOKENS:-8000}
+      REPOLENS_ANSWER_DEADLINE_S: ${REPOLENS_ANSWER_DEADLINE_S:-300}
       REPOLENS_SEARCH_RERANKER: ${REPOLENS_SEARCH_RERANKER:-none}
       # Believe X-Forwarded-For from any sender: inside this network that is only "web",
       # which overwrites it. For the same reason the port is open to this machine only.
       FORWARDED_ALLOW_IPS: "*"
+    extra_hosts: ["host.docker.internal:host-gateway"]  # Linux; Docker Desktop has it anyway
     ports: ["127.0.0.1:8000:8000"]
     volumes: [models:/models]
     depends_on:

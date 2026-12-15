@@ -501,3 +501,17 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   provider-specific setup); Kubernetes (far too much for this load).
 * **Consequences:** The server is a single point of failure and updates interrupt the service. The API is stateless and the
   workers coordinate through Postgres, so moving to several machines needs no change to the code.
+
+## ADR-048: Ollama for answers without an API (after Phase 11)
+
+* **Context:** Real answers needed a paid API that receives the code. ADR-033 had left room for a local model.
+* **Decision:** A third `LLMProvider` that calls Ollama's own `/api/chat` with `httpx`. The default stays the fake.
+* **Why not its OpenAI-compatible endpoint:** it cannot set the context size per request. Ollama silently drops what does
+  not fit, and the answer would then cite sources the model never saw. The provider sets the size and turns the
+  dropping off, so an oversized prompt is an error.
+* **Default model:** `qwen2.5-coder:1.5b`: 1 GB, runs on a laptop without a graphics card, Apache licence. The 3b
+  version has a licence for research only.
+* **Timeouts:** no limit between two pieces of data, because a CPU can read the prompt for minutes before the first
+  word. The deadline for the whole answer still applies, and heartbeats keep the connection open.
+* **Consequences:** Citations are validated as before, so invented source ids are still removed. That says nothing about
+  whether the text is right, and small models are wrong more often. Their answers have not been measured.

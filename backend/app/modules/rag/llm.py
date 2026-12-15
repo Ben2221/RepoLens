@@ -1,19 +1,22 @@
-"""Answer generation: one small streaming interface, two implementations.
+"""Answer generation: one small streaming interface, three implementations.
 
 * ``FakeLLM`` (default) -- offline and deterministic. It lists the sources it
   was given; it does not understand the question. Lets the whole path
   (streaming, citations, persistence) run without a key.
 * ``AnthropicLLM`` -- Claude through the official async SDK.
+* ``OllamaLLM`` -- an open model on the operator's own machine, through Ollama's HTTP API.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
 import anthropic
+import httpx
 from anthropic.types.beta import BetaMessageParam
 
 from app.core.config import Settings
@@ -166,6 +169,81 @@ def _billed_tokens(usage: Any) -> tuple[int, int]:
     return total_in, total_out
 
 
+class OllamaLLM:
+    """The ``/api/chat`` endpoint of an Ollama server: one JSON object per line."""
+
+    def __init__(self, client: httpx.AsyncClient, *, model: str, context_tokens: int) -> None:
+        self._client = client
+        self._name = model
+        self.model = f"ollama/{model}"
+        self._context_tokens = context_tokens
+
+    async def stream(self, request: LLMRequest) -> AsyncGenerator[LLMEvent]:
+        body = {
+            "model": self._name,
+            "messages": [
+                {"role": "system", "content": request.system},
+                *({"role": m.role, "content": m.content} for m in request.messages),
+            ],
+            "stream": True,
+            # By default Ollama drops what does not fit, without saying so: the answer would
+            # then rest on sources the model never saw. These two make it stop instead.
+            "truncate": False,
+            "shift": False,
+            "options": {"num_ctx": self._context_tokens, "num_predict": request.max_tokens},
+        }
+        try:
+            async with self._client.stream("POST", "/api/chat", json=body) as response:
+                if response.status_code != 200:
+                    raise self._rejected(response.status_code)
+                async for line in response.aiter_lines():
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    if "error" in event:  # after the status line was sent
+                        log.warning("llm_request_failed", provider="ollama", status=200)
+                        raise LLMUnavailable
+                    # "thinking" of reasoning models arrives in its own field and is not shown.
+                    if text := event.get("message", {}).get("content"):
+                        yield TextDelta(text)
+                    if event.get("done"):
+                        cut_off = event.get("done_reason") == "length"
+                        yield StreamEnd(
+                            "max_tokens" if cut_off else "end_turn",
+                            self.model,
+                            event.get("prompt_eval_count") or 0,
+                            event.get("eval_count") or 0,
+                        )
+                        return
+        except httpx.TransportError as exc:
+            log.warning("llm_unavailable", provider="ollama", error=type(exc).__name__)
+            raise LLMUnavailable from exc
+        except ValueError as exc:  # not JSON: something else answers at this address
+            log.warning("llm_request_failed", provider="ollama", error=type(exc).__name__)
+            raise LLMError from exc
+        log.warning("llm_unavailable", provider="ollama", error="stream ended early")
+        raise LLMUnavailable
+
+    def _rejected(self, status: int) -> LLMError:
+        hint = f"run: ollama pull {self._name}" if status == 404 else None
+        log.warning("llm_request_failed", provider="ollama", status=status, hint=hint)
+        return LLMUnavailable() if status >= 500 or status == 429 else LLMError()
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+
+def create_ollama_client(settings: Settings) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        base_url=settings.ollama_url,
+        # No read timeout: nothing arrives while the model is loaded and reads the prompt,
+        # which takes minutes on a CPU. ``answer_deadline_s`` bounds the whole answer.
+        timeout=httpx.Timeout(None, connect=5.0),
+        # A proxy from the environment is meant for the internet, not for this address.
+        trust_env=False,
+    )
+
+
 def create_anthropic_client(settings: Settings) -> anthropic.AsyncAnthropic:
     key = settings.anthropic_api_key
     client = anthropic.AsyncAnthropic(
@@ -186,6 +264,12 @@ def create_anthropic_client(settings: Settings) -> anthropic.AsyncAnthropic:
 def create_llm(settings: Settings) -> LLMProvider:
     if settings.llm_provider == "fake":
         return FakeLLM()
+    if settings.llm_provider == "ollama":
+        return OllamaLLM(
+            create_ollama_client(settings),
+            model=settings.ollama_model,
+            context_tokens=settings.ollama_context_tokens,
+        )
     return AnthropicLLM(
         create_anthropic_client(settings),
         model=settings.llm_model,

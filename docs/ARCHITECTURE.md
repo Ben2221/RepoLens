@@ -295,14 +295,14 @@ POST /conversations/{id}/messages
 * **`done` is sent only after the answer is stored**, so a client that saw it can reload it.
 * **Heartbeats:** the model may think before its first word. A comment line every 15 s keeps proxies
   from closing the connection and reveals clients that have gone. One deadline (300 s) bounds it all.
-* **Providers:** `fake` (default, offline, lists the sources) and `anthropic` (official SDK,
+* **Providers:** `fake` (default, offline, lists the sources), `anthropic` (official SDK,
   `claude-opus-5-5`, effort `medium`). Server-side refusal fallback is on: if a safety classifier
   declines a request, the API retries it on a model Anthropic recommends
-  (`REPOLENS_LLM_REFUSAL_FALLBACK=false` turns it off).
+  (`REPOLENS_LLM_REFUSAL_FALLBACK=false` turns it off). `ollama` runs an open model on the operator's own
+  machine (ADR-048).
 * **Nothing found, no model call:** without sources there is nothing to ground an answer in, so a fixed
   text is returned.
 * **Graph context** (`rag/neighbors.py`, ADR-044): follows the links of the definitions a question names,
   otherwise of the three best results. A caller is shown by the chunk that contains the call.
-* **Not done:** a local language model provider.
 
 Key decisions behind these pipelines are recorded in [DECISIONS.md](DECISIONS.md).

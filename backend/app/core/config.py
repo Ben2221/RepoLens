@@ -135,7 +135,8 @@ class Settings(BaseSettings):
 
     # --- Question answering ----------------------------------------------------------
     # "fake" needs no key: it lists the retrieved code instead of answering.
-    llm_provider: Literal["fake", "anthropic"] = "fake"
+    # "ollama": an open model on your own machine (ollama_* below; llm_* are for Claude).
+    llm_provider: Literal["fake", "anthropic", "ollama"] = "fake"
     llm_model: str = "claude-opus-5-5"
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     llm_refusal_fallback: bool = True
@@ -143,6 +144,11 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     llm_max_output_tokens: int = Field(default=16_000, ge=256, le=64_000)  # includes thinking
     llm_timeout_s: float = Field(default=60.0, gt=0)  # network inactivity
+    ollama_url: str = Field(default="http://localhost:11434", pattern=r"^https?://")
+    ollama_model: str = Field(default="qwen2.5-coder:1.5b", min_length=1)
+    # Prompt and answer together; more needs more memory. Must hold answer_context_tokens,
+    # answer_history_tokens and the answer, or long questions fail.
+    ollama_context_tokens: int = Field(default=16_384, ge=2048, le=1_000_000)
     answer_deadline_s: float = Field(default=300.0, gt=0)  # one whole answer
     answer_heartbeat_s: float = Field(default=15.0, gt=0)
     answer_context_tokens: int = Field(default=8_000, ge=500, le=100_000)  # estimated
@@ -214,7 +220,10 @@ class Settings(BaseSettings):
                 "must be set together"
             )
         sends_code_out = (
-            self.embedding_provider in ("openai", "voyage") or self.llm_provider == "anthropic"
+            self.embedding_provider in ("openai", "voyage")
+            or self.llm_provider == "anthropic"
+            # Ollama's "cloud" models look local but run on ollama.com.
+            or (self.llm_provider == "ollama" and self.ollama_model.endswith("cloud"))
         )
         if sends_code_out and not self.allow_private_code_to_ai_providers:
             raise ValueError(
