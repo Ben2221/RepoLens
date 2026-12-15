@@ -82,6 +82,16 @@ Accepted trade-offs (revisit later):
 | Runtime DDL | Only integers from our own table are formatted into the HNSW `CREATE INDEX`; serialised by an advisory lock | `registry.py` |
 | Chunker crash on hostile input | Per-file isolation (file gets no chunks, marked done); giant lines split by binary search; chunk count capped | `chunking/stage.py`, `chunker.py` |
 
+## Implemented (Phase 5: search)
+
+| Threat | Control | Where |
+|---|---|---|
+| Cross-tenant retrieval | Every retriever query is scoped by an ownership-checked `version_id` (`RepositoryService.get_owned` + `resolve_version`); other users get 404 (tested) | `RetrievalService`, `retrievers.py` |
+| SQL injection | Hand-written SQL uses bind parameters for every user value (query text, identifiers, filters); `path_prefix` LIKE wildcards escaped. The only formatted values are the embedding model id and dimensions (integers from our own table, `int()`-coerced), required as literals by the partial HNSW index | `retrievers.py` |
+| Cost / abuse | Search rate-limited per user (each request may call the embedding API); query <= 500 characters, `limit` <= 50, at most 5 identifiers per query, candidate depth capped (`search_candidates`) | `router.py`, `schemas.py`, `query.py` |
+| Provider outage as DoS | Embedding failure degrades hybrid search to full-text + symbols instead of failing | `searcher.py` |
+| Query text to third parties | With a real provider, search queries are sent to it for embedding (same provider as indexing) | by design |
+
 ## Planned
 
 | Threat | Mitigation | Phase |

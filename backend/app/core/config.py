@@ -102,6 +102,13 @@ class Settings(BaseSettings):
     # Cost guard: stop embedding (version still published, stats say so).
     max_embedding_tokens_per_job: int = Field(default=5_000_000, ge=1)
 
+    # --- Search (hybrid retrieval) ----------------------------------------------------
+    search_candidates: int = Field(default=50, ge=10, le=500)  # per retriever, before fusion
+    search_rrf_k: int = Field(default=60, ge=1, le=1000)
+    search_hnsw_ef_search: int = Field(default=100, ge=10, le=1000)
+    search_trgm_threshold: float = Field(default=0.3, gt=0, le=1)
+    rl_search_per_user: int = 60  # per minute; each search may call the embedding API
+
     # --- Background jobs -------------------------------------------------------------
     job_lease_s: int = Field(default=300, ge=30)  # a running job must heartbeat within this
     job_max_attempts: int = Field(default=3, ge=1)

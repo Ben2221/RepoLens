@@ -31,3 +31,6 @@ Thumbs.db
 # Local data
 /data/
 *.log
+
+# Benchmark output
+backend/eval-results/

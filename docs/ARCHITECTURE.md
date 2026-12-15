@@ -152,15 +152,46 @@ parse (Phase 3) -> chunk files whose chunker_version is outdated (batches of 100
   hashing), OpenAI `text-embedding-3-small`, Voyage `voyage-code-3`; transient/permanent error
   mapping feeds the job retry machinery, so an outage pauses a job and it resumes where it stopped.
 * **Cost guard:** `max_embedding_tokens_per_job`; when hit, the version is still published (symbol
-  search and, later, full-text work) and `stats.embedding.missing` says how much is left.
+  and full-text search work) and `stats.embedding.missing` says how much is left.
 * **Long jobs:** a job killed by Celery's time limit is taken over after its lease expires and
   resumes from the stored progress markers (`parser_version`, `chunker_version`, existing vectors).
+
+### Hybrid search (Phase 5, implemented)
+
+```
+POST /repositories/{id}/search  -> ownership + version check (RepositoryService)
+  analyze query: code-like identifiers (snake_case, camelCase, dotted, `quoted`, single word)
+  |-- start query embedding in a worker thread (network; overlaps the SQL below)
+  |-- full-text:  code_chunks.tsv @@ OR-query of the query's lexemes, ts_rank_cd     (GIN)
+  |-- symbol:     code_symbols.name % identifier (trigram), mapped to the chunk holding it
+  |               (only when the query has identifiers)                             (GIN trgm)
+  '-- vector:     embedding::vector(D) <=> query, model_id literal, iterative scan  (HNSW)
+  -> Reciprocal Rank Fusion (k = 60) over the three rankings -> top `limit` -> load chunks
+```
+
+* **Module:** `app/modules/retrieval/`: `query.py` (identifier detection), `retrievers.py` (the
+  three SQL retrievers, all scoped by `version_files.version_id` + filters), `fusion.py` (RRF),
+  `searcher.py` (orchestration, no auth; reused by the benchmark), `service.py`/`router.py` (API).
+* **Why three retrievers:** they fail differently. Vectors handle paraphrase ("check whether a status
+  code allows a body") but blur exact names; full-text matches words that occur in the code
+  and its header (path, symbol name); trigram matching finds a definition from a misspelled or
+  partial identifier. RRF needs no score calibration (ADR-011).
+* **Identifier splitting** is done in SQL (`repolens_code_text`) for both the stored `tsvector`
+  and the query, so `getUserById`, `get_user_by_id` and "get user by id" meet (ADR-027).
+* **Degradation:** if the embedding provider fails, or the configured model has no vectors for the
+  data, hybrid search answers from the other two and the response says so
+  (`retrievers.vector.status`); `mode=vector` returns 503.
+* **Filtered ANN:** HNSW applies the version and filter predicates *after* the graph walk. On
+  pgvector >= 0.8 the search sets `hnsw.iterative_scan = relaxed_order` (detected once per process)
+  so the scan continues until `limit` rows pass; `ef_search` defaults to 100. Results are re-sorted
+  by exact distance.
+* **Benchmark:** `backend/eval/` indexes a pinned public repository with the production pipeline and
+  scores each mode (hit@k, recall@k, MRR, P@5, latency). See TESTING.md.
 
 ### Question answering (Phase 6)
 
 ```
-query -> normalize + extract identifiers
-      -> [vector top-k | full-text top-k | symbol trigram]  -> RRF fusion -> filters
+query -> hybrid search (Phase 5)
       -> optional rerank -> bounded 1-hop graph expansion
       -> token-budgeted context (deduplicated line ranges)
       -> LLM (system prompt + delimited untrusted context)

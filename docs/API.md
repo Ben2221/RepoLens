@@ -99,7 +99,7 @@ per-file cap hit: results are what tree-sitter recognised), `failed` (timeout or
 no symbols), or `null` (language not parsed). `GET /files` also returns `parse_status`.
 
 Search is intentionally simple (substring + ranking) and not paginated: it is a "go to symbol"
-lookup. Fuzzy/semantic ranking arrives with hybrid retrieval in Phase 5.
+lookup. Fuzzy and semantic search is `POST /repositories/{id}/search` (Phase 5).
 
 ### Chunks and index stats (Phase 4)
 
@@ -126,11 +126,55 @@ symbols), `section` (Markdown heading section), `text` (line windows for everyth
 `missing > 0` means the per-job embedding budget stopped early (`truncated`) or the provider was
 switched; the next sync of the same commit completes it. The numbers above are illustrative.
 
+### Search (Phase 5)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/v1/repositories/{id}/search` | Hybrid code search over one version. Rate limit: `rl_search_per_user` per minute (default 60), per user. `404` other users' repositories, `409 repository_not_ready`, `503 vector_search_unavailable` (`mode=vector` only) |
+
+Request:
+
+```json
+{"query": "where is the bearer token extracted",
+ "mode": "hybrid",
+ "limit": 10,
+ "filters": {"languages": ["python"], "path_prefix": "fastapi/security/"},
+ "version_id": null}
+```
+
+* `mode`: `hybrid` (default) | `vector` | `fulltext` | `symbol`. Single modes exist for debugging
+  and the benchmark.
+* `query` 1-500 characters; `limit` 1-50; `path_prefix` is literal (no wildcards).
+
+Response (values illustrative):
+
+```json
+{"version_id": "...", "commit_sha": "...", "query": "...", "mode": "hybrid",
+ "identifiers": [],
+ "embedding_model": "fake/hash-v1@256",
+ "retrievers": {"vector":   {"status": "ok", "hits": 50, "ms": 8.1, "detail": null},
+                "fulltext": {"status": "ok", "hits": 50, "ms": 3.2, "detail": null},
+                "symbol":   {"status": "skipped", "hits": 0, "ms": 0.0,
+                             "detail": "no identifiers in query"}},
+ "took_ms": 14.0,
+ "items": [{"chunk_id": 42, "path": "fastapi/security/http.py", "language": "python",
+            "kind": "class", "start_line": 230, "end_line": 290, "symbol_id": 17,
+            "header": "...", "content": "...", "metadata": {},
+            "score": 0.0325, "ranks": {"vector": 2, "fulltext": 1},
+            "scores": {"vector": 0.61, "fulltext": 0.12}}]}
+```
+
+* `score` is the RRF score: comparable within one response only. `ranks`/`scores` show which
+  retriever found the chunk and its raw score (cosine similarity, `ts_rank_cd`, trigram
+  similarity + 1 for a qualified-name match).
+* Retriever `status`: `ok`, `skipped` (not requested, or no identifiers for `symbol`),
+  `unavailable` (no vectors for the configured model), `error` (provider failure; detail = code).
+* POST, not GET: the body carries filters. The request changes nothing.
+
 ## Planned endpoints
 
 | Method | Path | Phase |
 |---|---|---|
 | GET | `/api/v1/jobs/{id}/events` (SSE) | 7 |
-| POST | `/api/v1/repositories/{id}/search` | 5 |
 | POST/GET/DELETE | `/api/v1/conversations[/{id}]`, `/conversations/{id}/messages` (SSE) | 6 |
 | GET | `/api/v1/repositories/{id}/graph/symbols/{sid}`, `/graph/modules`, `/graph/impact/{sid}` | 9 |

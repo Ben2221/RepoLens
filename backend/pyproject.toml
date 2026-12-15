@@ -32,6 +32,7 @@ dependencies = [
 dev = [
     "fakeredis[lua]>=2.41.0",
     "httpx>=0.29.0",
+    "hypothesis>=6.173.3",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
@@ -60,7 +61,7 @@ ignore = []
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["app"]
+files = ["app", "eval"]
 
 [[tool.mypy.overrides]]
 module = ["celery", "celery.*"]

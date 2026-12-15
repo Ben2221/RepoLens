@@ -1,0 +1,232 @@
+"""The three first-stage retrievers. Each returns chunk ids of one repository
+version, best first, with its own (incomparable) score.
+
+* **vector** -- cosine distance on the per-model partial HNSW index.
+* **fulltext** -- ``code_chunks.tsv @@ query`` ranked by ``ts_rank_cd``.
+* **symbol** -- trigram similarity of query identifiers to symbol names
+  (GIN ``gin_trgm_ops`` index), mapped to the chunk that holds the symbol.
+
+Every query is scoped by ``version_files.version_id`` (the tenant boundary:
+the caller has already checked that the user owns the version) and by the
+optional filters. Statements are hand-written SQL because two of them rely on
+Postgres features the ORM does not model well (per-model index expressions,
+``tsquery`` construction); every user value is a bind parameter. The only
+values formatted into SQL text are integers from our own tables (model id,
+dimensions), which a partial index needs as literals -- see ``vector_search``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.modules.parsing.service import escape_like
+from app.modules.retrieval.query import Identifier
+
+
+@dataclass(frozen=True, slots=True)
+class SearchFilters:
+    languages: tuple[str, ...] = ()
+    path_prefix: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Hit:
+    chunk_id: int
+    score: float  # retriever-specific; higher is better
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRef:
+    id: int
+    dimensions: int
+
+
+def _filter_sql(filters: SearchFilters, params: dict[str, Any]) -> str:
+    """Extra WHERE terms on ``files f``; values go into ``params``."""
+    sql = ""
+    if filters.languages:
+        sql += " AND f.language = ANY(:languages)"
+        params["languages"] = list(filters.languages)
+    if filters.path_prefix:
+        sql += " AND f.path LIKE :path_prefix ESCAPE '\\'"
+        params["path_prefix"] = escape_like(filters.path_prefix) + "%"
+    return sql
+
+
+# --- Vector -----------------------------------------------------------------------
+
+_pgvector_iterative: bool | None = None
+
+
+async def supports_iterative_scan(session: AsyncSession) -> bool:
+    """pgvector >= 0.8 can keep scanning the HNSW graph until enough rows pass
+    the version/filter predicates; older versions stop after ``ef_search``
+    candidates and can return fewer than ``limit`` rows. Checked once per
+    process (setting an unknown ``hnsw.*`` parameter is an error)."""
+    global _pgvector_iterative
+    if _pgvector_iterative is None:
+        version = await session.scalar(
+            text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+        )
+        parts = tuple(int(p) for p in str(version or "0").split(".")[:2] if p.isdigit())
+        _pgvector_iterative = parts >= (0, 8)
+    return _pgvector_iterative
+
+
+async def vector_search(
+    session: AsyncSession,
+    *,
+    version_id: uuid.UUID,
+    model: ModelRef,
+    vector: list[float],
+    filters: SearchFilters,
+    limit: int,
+    ef_search: int,
+) -> list[Hit]:
+    # set_config(..., true) == SET LOCAL: lasts until the transaction ends.
+    await session.execute(
+        text("SELECT set_config('hnsw.ef_search', :v, true)"), {"v": str(max(ef_search, limit))}
+    )
+    if await supports_iterative_scan(session):
+        # relaxed_order: results may come slightly out of order; we sort below.
+        await session.execute(
+            text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)")
+        )
+    # The query vector is bound as text and cast in SQL: asyncpg has no codec
+    # for the pgvector type. The partial index is ``WHERE model_id = N`` on
+    # ``embedding::vector(D)``.
+    # The planner must *prove* the predicate when planning, which it cannot do
+    # for a bind parameter under a generic prepared plan (asyncpg prepares
+    # statements), so N and D are inlined. Both are ints from embedding_models.
+    model_id, dims = int(model.id), int(model.dimensions)
+    distance = f"e.embedding::vector({dims}) <=> CAST(CAST(:qv AS text) AS vector({dims}))"
+    params: dict[str, Any] = {
+        "qv": "[" + ",".join(repr(float(x)) for x in vector) + "]",
+        "version_id": version_id,
+        "limit": limit,
+    }
+    sql = (
+        f"SELECT e.chunk_id, {distance} AS distance "  # noqa: S608 - ints only
+        "FROM chunk_embeddings e "
+        "JOIN code_chunks c ON c.id = e.chunk_id "
+        "JOIN version_files vf ON vf.file_id = c.file_id "
+        "JOIN files f ON f.id = c.file_id "
+        f"WHERE e.model_id = {model_id} AND vf.version_id = :version_id"
+        f"{_filter_sql(filters, params)} "
+        f"ORDER BY {distance} LIMIT :limit"
+    )
+    rows = sorted(
+        (await session.execute(text(sql), params)).all(), key=lambda r: (r.distance, r.chunk_id)
+    )
+    return [Hit(r.chunk_id, 1.0 - float(r.distance)) for r in rows]
+
+
+# --- Full text ------------------------------------------------------------------------
+
+# The query text goes through the same normalisation as the indexed text
+# (repolens_code_text + English stemming), then its lexemes are OR-ed: an AND
+# of every word ("how are passwords hashed") would rarely match one chunk.
+# 'simple' parses the already-stemmed lexemes without stemming them again.
+_TSQUERY_CTE = (
+    "WITH q AS ("
+    " SELECT to_tsquery('simple', coalesce(string_agg(DISTINCT lexeme, ' | '), '')) AS query"
+    " FROM unnest(tsvector_to_array("
+    "   to_tsvector('english'::regconfig, repolens_code_text(:q)))) AS lexeme"
+    ") "
+)
+
+
+async def fulltext_search(
+    session: AsyncSession,
+    *,
+    version_id: uuid.UUID,
+    query: str,
+    filters: SearchFilters,
+    limit: int,
+) -> list[Hit]:
+    params: dict[str, Any] = {"q": query, "version_id": version_id, "limit": limit}
+    # ts_rank_cd normalisation 1: divide by 1 + log(document length), so long
+    # chunks do not win just by repeating a word.
+    sql = (
+        _TSQUERY_CTE + "SELECT c.id AS chunk_id, ts_rank_cd(c.tsv, q.query, 1) AS rank "  # noqa: S608 - no user text
+        "FROM q, code_chunks c "
+        "JOIN version_files vf ON vf.file_id = c.file_id "
+        "JOIN files f ON f.id = c.file_id "
+        "WHERE c.tsv @@ q.query AND vf.version_id = :version_id"
+        f"{_filter_sql(filters, params)} "
+        "ORDER BY rank DESC, c.id LIMIT :limit"
+    )
+    rows = (await session.execute(text(sql), params)).all()
+    return [Hit(r.chunk_id, float(r.rank)) for r in rows]
+
+
+# --- Symbols ----------------------------------------------------------------------------
+
+_SYMBOL_SQL = """
+WITH s AS (
+  SELECT cs.id, cs.file_id, cs.start_line,
+         similarity(cs.name, :name) AS sim,
+         (:qualified_wanted AND (cs.qualified_name = :qualified
+              OR cs.qualified_name LIKE :qualified_suffix ESCAPE '\\')) AS qualified_match
+  FROM code_symbols cs
+  JOIN version_files vf ON vf.file_id = cs.file_id
+  JOIN files f ON f.id = cs.file_id
+  WHERE vf.version_id = :version_id AND cs.name % :name {filters}
+  ORDER BY qualified_match DESC, sim DESC, length(cs.name), cs.id
+  LIMIT :limit
+)
+SELECT DISTINCT ON (s.id) s.id AS symbol_id, s.sim, s.qualified_match, c.id AS chunk_id
+FROM s
+JOIN code_chunks c
+  ON c.file_id = s.file_id AND c.start_line <= s.start_line AND c.end_line >= s.start_line
+ORDER BY s.id, (c.symbol_id = s.id) DESC NULLS LAST, (c.kind = 'class_summary'),
+         (c.end_line - c.start_line), c.start_line, c.id
+"""
+
+
+async def symbol_search(
+    session: AsyncSession,
+    *,
+    version_id: uuid.UUID,
+    identifiers: tuple[Identifier, ...],
+    filters: SearchFilters,
+    limit: int,
+    similarity_threshold: float,
+) -> list[Hit]:
+    """Chunks holding symbols whose name is close to a query identifier.
+
+    A symbol maps to the chunk that contains its first line, preferring the
+    chunk built *for* it (``symbol_id``), then the smallest one -- a method of
+    a small class lives inside the class chunk; a method of a big class has
+    its own. Score: 1 for a qualified match (``Router.add`` -> ``*.Router.add``)
+    plus the trigram similarity of the name (1.0 when equal, case-insensitive).
+    """
+    if not identifiers:
+        return []
+    # `%` uses the GIN trigram index with this threshold (default 0.3).
+    await session.execute(
+        text("SELECT set_config('pg_trgm.similarity_threshold', :t, true)"),
+        {"t": str(similarity_threshold)},
+    )
+    best: dict[int, float] = {}
+    for ident in identifiers:
+        params: dict[str, Any] = {
+            "name": ident.name,
+            "qualified_wanted": "." in ident.qualified,
+            "qualified": ident.qualified,
+            "qualified_suffix": "%." + escape_like(ident.qualified),
+            "version_id": version_id,
+            "limit": limit,
+        }
+        sql = _SYMBOL_SQL.format(filters=_filter_sql(filters, params))
+        for row in (await session.execute(text(sql), params)).all():
+            score = float(row.sim) + (1.0 if row.qualified_match else 0.0)
+            if score > best.get(row.chunk_id, -1.0):
+                best[row.chunk_id] = score
+    ranked = sorted(best.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
+    return [Hit(chunk_id, score) for chunk_id, score in ranked]

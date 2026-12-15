@@ -2,7 +2,7 @@
 
 PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 
-## Current state (Phase 4)
+## Current state (Phase 5)
 
 | Migration | Content |
 |---|---|
@@ -11,6 +11,7 @@ PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 | `0003` repositories + ingestion | `repositories`, `repository_versions`, `files`, `version_files`, `ingestion_jobs` |
 | `0004` parsing | `code_symbols`, `symbol_references`; `files.parse_status`, `files.parser_version`; `parsing` job stage |
 | `0005` chunks + embeddings | `code_chunks`, `embedding_models`, `chunk_embeddings`; `files.chunker_version`; `chunking`/`embedding` stages |
+| `0006` chunk full-text | SQL function `repolens_code_text(text)`; `code_chunks.tsv` (stored generated `tsvector`); GIN index `ix_code_chunks_tsv` |
 
 ### Phase 2 tables
 
@@ -57,8 +58,29 @@ Design notes:
   away vectors on every parser upgrade.)
 * **Re-parsing does not delete chunks.** It resets `files.chunker_version`; chunk `symbol_id`s are
   NULL (`ON DELETE SET NULL`) until the chunking stage of the same job re-links them.
-* **`tsvector` deferred to Phase 5**, where full-text search is designed and evaluated (identifier
-  splitting needs care). Adding a stored generated column later rewrites the table once; acceptable.
+### Phase 5: full-text column
+
+```sql
+CREATE FUNCTION repolens_code_text(t text) RETURNS text IMMUTABLE ...
+  -- getUserById -> "get User By Id", HTTPServer -> "HTTP Server", punctuation -> spaces
+tsv tsvector GENERATED ALWAYS AS (
+  setweight(to_tsvector('english', repolens_code_text(<header without "File:" etc. labels>)), 'A') ||
+  setweight(to_tsvector('english', repolens_code_text(content)), 'B')) STORED NOT NULL
+```
+
+* **Generated, not written by the application:** it can never drift from `header`/`content`, and
+  every existing row got it when the migration ran. Cost: the `ADD COLUMN` rewrote `code_chunks`
+  under an ACCESS EXCLUSIVE lock. On a large live table the online alternative is a nullable
+  column + batched backfill + trigger, then `SET NOT NULL`.
+* **Header words weigh more (A) than body words (B):** the path and symbol name describe the chunk.
+  The constant labels (`File:`, `Language:`, `Symbol:`, `In:`, `Section:`) are stripped so they do
+  not match every chunk.
+* **English stemming and stopwords** ("hashing passwords" matches `hash_password`). Non-Latin
+  letters survive (`[[:alnum:]]`), but get no stemming.
+* The query side calls the same function, then ORs the lexemes (`to_tsquery('simple', 'a | b')`,
+  'simple' so stems are not stemmed twice) and ranks with `ts_rank_cd(tsv, q, 1)` (divided by
+  1 + log(length)). PostgreSQL's ranking has no IDF; BM25 would need an extension that the stock
+  pgvector image does not ship (ADR-027).
 
 ### Phase 3 tables
 
@@ -200,8 +222,11 @@ version because resolution depends on the other files in that version.
 | `resolved_edges (version_id, source_symbol_id)` and `(version_id, target_symbol_id)` | Outgoing / incoming traversal |
 | `messages (conversation_id, created_at)` | Keyset pagination of chat history |
 
-Known risk: filtered ANN recall (HNSW filters *after* the index scan). Mitigations, in order:
-pgvector iterative scans, larger `ef_search`, partitioning by repository. To be measured in Phase 5.
+Filtered ANN recall (HNSW filters *after* the index scan): Phase 5 enables pgvector iterative scans
+(`relaxed_order`, pgvector >= 0.8) and `ef_search = 100`. With many repositories, the remaining
+options are partitioning `chunk_embeddings` by repository or per-tenant partial indexes. Full-text
+has the same shape: the GIN index finds matches in all repositories, then the version join filters
+them, which costs more for common words in a large multi-tenant table (Phase 10 load tests).
 
 ## Migration strategy
 

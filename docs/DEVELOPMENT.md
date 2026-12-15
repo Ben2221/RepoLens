@@ -32,6 +32,12 @@ uv run uvicorn app.main:app --reload
 | New migration | `uv run alembic revision --autogenerate -m "describe change"`, then review it |
 | Apply migrations | `uv run alembic upgrade head` |
 | Add dependency | `uv add <pkg>` / `uv add --dev <pkg>` |
+| Local demo without a database | `uv run python scripts/demo_local.py <folder> "<query>" [--show-file rel/path.py]` (parse, chunk, fake-embed, in-memory cosine search) |
+| Retrieval benchmark | needs a migrated database: `uv run python -m eval.run --source <checkout> --dataset eval/datasets/fastapi-0.140.0.json` |
+
+All commands run from `backend/`: `uv` finds the project through `backend/pyproject.toml`. Run
+from the repository root, `uv run` falls back to a global Python without the dependencies
+(`ModuleNotFoundError: No module named 'pydantic'`); use `uv run --project backend ...` there.
 
 ## Conventions
 

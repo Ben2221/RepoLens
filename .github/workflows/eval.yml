@@ -1,0 +1,74 @@
+name: Retrieval benchmark
+
+# Indexes FastAPI 0.140.0 with the production pipeline and scores every search
+# mode on backend/eval/datasets/fastapi-0.140.0.json. Results: the run's
+# summary page and the "eval-results" artifact.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "backend/app/modules/retrieval/**"
+      - "backend/app/modules/chunking/**"
+      - "backend/app/modules/embeddings/**"
+      - "backend/app/modules/parsing/**"
+      - "backend/eval/**"
+      - "backend/migrations/**"
+      - ".github/workflows/eval.yml"
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Retrieval benchmark (FastAPI 0.140.0, fake embeddings)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: repolens
+          POSTGRES_PASSWORD: repolens
+          POSTGRES_DB: repolens_eval
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U repolens -d repolens_eval"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@localhost:5432/repolens_eval
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the benchmark repository
+        uses: actions/checkout@v4
+        with:
+          repository: fastapi/fastapi
+          ref: "0.140.0"
+          path: fastapi-src
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.0"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run alembic upgrade head
+      - name: Run benchmark
+        run: >-
+          uv run python -m eval.run --source ../fastapi-src
+          --dataset eval/datasets/fastapi-0.140.0.json --out-dir eval-results
+      - name: Publish summary
+        if: always()
+        run: cat eval-results/*.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: backend/eval-results/
+          if-no-files-found: ignore

@@ -216,15 +216,53 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   (see DATABASE.md for the trade-off). If providers ever become non-deterministic for the same
   input, reuse is still acceptable: vectors would differ only by noise.
 
+## ADR-027: Full-text search with a generated tsvector and SQL-side identifier splitting
+
+* **Decision:** `code_chunks.tsv` is a stored generated column built by an immutable SQL function
+  that splits identifiers (`getUserById` -> `get User By Id`, punctuation -> spaces), English
+  config, header weighted A over content B. Queries run through the same function; their lexemes
+  are OR-ed and ranked by `ts_rank_cd` with length normalisation.
+* **Alternatives:** BM25 via an extension (ParadeDB `pg_search`) has IDF but is not in the stock
+  pgvector image; computing the text in Python and storing it (two tokenizers that can drift);
+  the `simple` config (no stemming: "hashing" would not match `hash`); AND semantics
+  (`plainto_tsquery`: a natural question rarely has every word in one chunk).
+* **Consequences:** One tokenizer for both sides, no application code on the write path. No IDF:
+  common words count as much as rare ones, which the RRF fusion and the other retrievers partly
+  offset; measured by the benchmark's `fulltext` row.
+
+## ADR-028: Symbol retriever only for code-like identifiers
+
+* **Decision:** Run trigram symbol search only for query words that look like code (underscore,
+  inner capital, dot, `call()`, backticks) or for a single-word query; map each matched symbol to
+  the chunk containing its first line (prefer the chunk built for it).
+* **Why:** Ordinary words ("route", "token") are similar to hundreds of short names; their results
+  would enter the fusion as confident-looking noise.
+* **Consequences:** A natural-language query never uses this retriever (reported as `skipped`).
+  A plain lowercase word inside a sentence (`router`) is missed unless quoted with backticks.
+
+## ADR-029: Benchmark with the production pipeline on a pinned public repository
+
+* **Decision:** Evaluate on FastAPI 0.140.0 indexed by the real ingestion pipeline, in CI, with
+  hand-written queries whose targets are validated against the parsed repository on every run.
+* **Why:** Fixture corpora written alongside the code tend to pass; a real repository with
+  distractors (FastAPI's examples) exposes ranking problems. Pinning the tag keeps runs comparable.
+* **Consequences:** One repository and 36 queries: useful for comparing modes and catching
+  regressions, not for claims about code search in general. Real-model numbers need an API key.
+
 ## ADR-010: Tarball download instead of git clone (Phase 2, accepted in planning)
 
 * **Decision:** Stream the GitHub tarball with size caps; compute git blob SHAs locally.
 * **Why:** No git hooks/config attack surface, no git binary dependency, streaming caps.
 
-## ADR-011: Hybrid retrieval with Reciprocal Rank Fusion (Phase 5, accepted in planning)
+## ADR-011: Hybrid retrieval with Reciprocal Rank Fusion (implemented in Phase 5)
 
-* **Decision:** Fuse vector, full-text and symbol-trigram rankings with RRF (`sum 1/(k + rank)`).
-* **Why:** Scores from different retrievers are not comparable; RRF needs no calibration.
+* **Decision:** Fuse vector, full-text and symbol-trigram rankings with RRF (`sum 1/(k + rank)`,
+  k = 60, equal weights), 50 candidates per retriever.
+* **Why:** Scores from different retrievers are not comparable (cosine distance, `ts_rank_cd`,
+  trigram similarity); RRF needs no calibration and rewards agreement between retrievers.
+* **Alternatives:** weighted score sums (need per-retriever normalisation that shifts with the
+  corpus); a learned reranker (needs labelled data; Phase 10).
+* **Consequences:** k and weights are settings to tune against the benchmark, not assumed optimal.
 
 ## ADR-012: Server-side citation validation (Phase 6, accepted in planning)
 

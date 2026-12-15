@@ -40,6 +40,11 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | `tests/unit/test_chunker.py` | Whole-symbol chunks, module gaps, leading comments (not C preprocessor lines), headers, folded class summaries, balanced overlapping windows with full coverage, budget never exceeded (3 budgets), giant single line, namespaces/declarations, Markdown headings and fences, text fallback, empty files, chunk cap, hash determinism, estimator basics |
 | `tests/unit/test_embedding_providers.py` | Identifier tokenizer, fake determinism/normalisation/lexical similarity; OpenAI and Voyage request shapes, out-of-order responses, retries with Retry-After, long Retry-After deferred to the job, 5xx/network transient, 401 permanent without retry or body echo, malformed responses, defaults, key required, dimension limit, request grouping |
 | `tests/integration/test_chunking_embedding.py` | Chunks stored with symbols, every chunk embedded, HNSW index valid, **ANN query uses the partial index (`EXPLAIN`)**, **unchanged files reuse chunks and vectors across commits**, **cross-repository dedupe (zero provider calls)**, parser upgrade keeps chunk ids and vectors (**regression from the first CI run**), chunker change replaces only the changed chunk, budget stop then completion, provider outage retry keeps progress, idempotent model registration, chunks API + stats, tenant isolation |
+| `tests/unit/test_retrieval_fusion.py` | RRF worked example, agreement beats a single top rank, deterministic ties, weights; **Hypothesis properties**: output is a duplicate-free ranking of the union, scores follow the definition, ranks are first positions, retriever order irrelevant, single list order preserved |
+| `tests/unit/test_retrieval_query.py` | Identifier detection: snake/camel/Pascal case, dotted, `call()`, backticks, single-word queries, plain English yields none, dedupe, cap |
+| `tests/unit/test_eval_harness.py` | Metrics (hit/recall/precision/MRR, multi-target, edge cases), nearest-rank percentile, shipped dataset valid, dataset validation, local tarball source (layout, include prefixes, deterministic commit, size cap), relevance rule, report rendering |
+| `tests/integration/test_search.py` | Hybrid query fused from all three retrievers; English query skips the symbol retriever; full-text stemming, camelCase splitting, stopword-only query; qualified and misspelled symbol lookups; vector mode; language and path filters (literal `%`); **provider outage degrades hybrid, 503 for vector mode**; model without vectors reported; **tenant isolation**, 409 before indexing, validation, 401; per-user rate limit; generated `tsvector` contents and `repolens_code_text` |
+| `tests/integration/test_eval_runner.py` | Benchmark runner end to end on a tiny corpus (real pipeline + search + metrics); re-run reuses the version; dataset targets missing from the repository are rejected |
 | `tests/integration/test_migrations.py` | Alembic upgrade -> downgrade -> upgrade; extensions and tables present/absent |
 | `tests/integration/test_repositories_api.py` | Connect (202 + enqueue), error mapping, duplicates by GitHub id, per-user independence, **tenant isolation**, quota, keyset pagination, sync conflict, tree/file/languages after ingestion, traversal-looking paths 404, cascade delete |
 | `tests/integration/test_ingestion_pipeline.py` | Full ingest, same-commit no-op, **content-addressed reuse across commits**, duplicate delivery, live-lease exclusion, **expired-lease takeover with fencing**, transient retry + backoff, bounded retries, permanent failure keeps previous index, DB-enforced single active job, sweeper |
@@ -47,16 +52,47 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 
 ### Verification status
 
-| Check | Status (2026-12-14) |
+| Check | Status (2026-12-15) |
 |---|---|
-| Unit tests | 233 passed (Windows, Python 3.12) |
-| ruff, ruff format, mypy --strict | Pass |
-| Migration SQL vs model DDL (0002-0005) | Compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK |
+| Unit tests | 266 passed (Windows, Python 3.12) |
+| ruff, ruff format, mypy --strict (`app` + `eval`) | Pass |
+| Migration SQL vs model DDL (0002-0006) | 0002-0005 compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK. 0006: generated-column expression and GIN index compared against the compiled model DDL; `alembic check` runs in CI |
+| Phase 5 against Postgres | `test_search.py` and `test_eval_runner.py` (13 tests) **not yet run**: they first run in CI on the next push |
+| Benchmark dataset | All 46 targets of `fastapi-0.140.0.json` resolve to symbols when the 0.140.0 source is parsed with our adapters (offline check) |
 | Celery app | Imports without a broker; 3 tasks registered; acks_late, prefetch=1, beat schedule verified |
-| Integration tests (53) | Run in CI (Postgres + pgvector service); the development laptop cannot run PostgreSQL. First CI runs found 2 real bugs, both fixed with regression coverage: `dict(Result)` crash in parse stats (every ingestion failed), and re-parse deleting chunks + vectors (defeated dedupe). Phases 1-4 count as verified once CI is green on the latest commit. |
+| Integration tests (53, phases 0-4) | Green in CI (run 49468638293, Postgres + pgvector service); the development laptop cannot run PostgreSQL. Earlier CI runs found 2 real bugs, both fixed with regression coverage: `dict(Result)` crash in parse stats (every ingestion failed), and re-parse deleting chunks + vectors (defeated dedupe). |
 | Real embedding providers | Tested against mocked HTTP only; no live OpenAI/Voyage call has been made (no API keys configured). |
 | Parser on a real codebase | Smoke run over FastAPI's source (1,130 Python files): all `parsed`, no errors. No throughput figure is published until measured under controlled conditions (Phase 10). |
 | Worker against real Redis + GitHub | **Not yet run** (manual smoke test via `docker compose up`) |
+
+## Retrieval benchmark
+
+`backend/eval/` measures search quality on a real codebase, not on fixtures written to pass.
+
+* **Corpus:** FastAPI at tag `0.140.0`: the library (`fastapi/`, 48 files) plus `docs_src/`
+  (461 example files). The examples are deliberate distractors: they use the same names
+  (`Depends`, `OAuth2PasswordBearer`, `Query`) as the library code the queries target.
+* **Queries:** 36 hand-written queries, each with one or two target definitions
+  (`path` + qualified symbol): 12 `identifier` ("solve_dependencies"), 16 `natural`
+  ("check whether a status code allows a response body"), 8 `mixed`
+  ("how does Depends() declare a dependency"). Written by us against the source; a
+  small set, so differences of one or two queries are noise.
+* **Pipeline:** the runner indexes the checkout with the production ingestion pipeline
+  (a local folder served through the GitHub client interface), then calls the same `HybridSearcher`
+  the API uses, once per query per mode (`hybrid`, `vector`, `fulltext`, `symbol`).
+* **Relevance:** a returned chunk is relevant to a target when it is in the target's file and was
+  built for the target symbol or overlaps its lines (class summaries count only for their own
+  class).
+* **Metrics:** hit@1/5/10, recall@10, P@5, MRR@10, plus per-category MRR and p50/p95 latency of one
+  search call (single client, CI runner; not a load test).
+* **Embeddings:** the default `fake` provider (feature hashing) is a *lexical* stand-in, so the
+  `vector` row measures little until a real model is configured
+  (`REPOLENS_EMBEDDING_PROVIDER=voyage` + key).
+* **Where:** `.github/workflows/eval.yml` (manual, or on pushes touching retrieval/indexing code);
+  report on the run's summary page and as the `eval-results` artifact.
+
+**Results:** none recorded yet. The first run happens in CI after this phase is pushed; numbers
+will be copied here with the commit they came from.
 
 ## Running
 

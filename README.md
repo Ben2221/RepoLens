@@ -4,7 +4,8 @@ AI-powered repository intelligence: connect a GitHub repository and ask question
 architecture, data flow and dependencies. Every answer is grounded in the actual code, with file
 paths and line references.
 
-> **Status:** Phase 2 (repository ingestion) implemented. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status:** Phase 5 (hybrid retrieval + evaluation) implemented; phases 0-4 verified in CI.
+> See [docs/ROADMAP.md](docs/ROADMAP.md).
 > Features listed below are *planned* unless marked done; nothing is claimed to work until it is tested.
 
 ## Features
@@ -12,11 +13,11 @@ paths and line references.
 | Feature | Status |
 |---|---|
 | Service skeleton: config, structured logging, error model, health probes | Done (Phase 0) |
-| Authentication (argon2id, JWT + rotating refresh tokens, rate limiting) | Implemented (Phase 1); DB integration tests pending |
-| Public GitHub repository ingestion (async jobs, streaming archive reader, content-addressed files) | Implemented (Phase 2); DB integration tests pending |
-| Tree-sitter parsing: Python, JS/JSX, TS/TSX, Java, C, C++ (symbols, imports, calls, inheritance) + symbol search/outline API | Implemented (Phase 3); DB integration tests pending |
-| Structural chunking + embeddings in pgvector (fake/OpenAI/Voyage providers, dedupe, per-model HNSW) | Implemented (Phase 4); DB integration tests pending |
-| Hybrid retrieval (vector + full-text + RRF) with evaluation | Planned (Phase 5) |
+| Authentication (argon2id, JWT + rotating refresh tokens, rate limiting) | Done (Phase 1) |
+| Public GitHub repository ingestion (async jobs, streaming archive reader, content-addressed files) | Done (Phase 2) |
+| Tree-sitter parsing: Python, JS/JSX, TS/TSX, Java, C, C++ (symbols, imports, calls, inheritance) + symbol search/outline API | Done (Phase 3) |
+| Structural chunking + embeddings in pgvector (fake/OpenAI/Voyage providers, dedupe, per-model HNSW) | Done (Phase 4) |
+| Hybrid code search: vector + full-text + symbol trigram, fused with RRF; filters; benchmark harness on FastAPI | Implemented (Phase 5); DB tests and first benchmark run in CI pending |
 | Source-grounded Q&A with validated citations | Planned (Phase 6) |
 | React frontend | Planned (Phase 7) |
 | Incremental re-indexing | Planned (Phase 8) |
@@ -72,7 +73,9 @@ REPOLENS_TEST_DATABASE_URL=postgresql+asyncpg://repolens:repolens@localhost:5432
   uv run pytest -m integration
 ```
 
-See [docs/TESTING.md](docs/TESTING.md).
+See [docs/TESTING.md](docs/TESTING.md). Retrieval quality is measured by a benchmark
+(`backend/eval/`, run by the `Retrieval benchmark` workflow); see
+[docs/TESTING.md](docs/TESTING.md#retrieval-benchmark).
 
 ## Documentation
 
