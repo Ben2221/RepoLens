@@ -4,7 +4,7 @@ AI-powered repository intelligence: connect a GitHub repository and ask question
 architecture, data flow and dependencies. Every answer is grounded in the actual code, with file
 paths and line references.
 
-> **Status:** Phase 5 (hybrid retrieval + evaluation) implemented; phases 0-4 verified in CI.
+> **Status:** Phases 0-5 (through hybrid retrieval + evaluation) done and verified in CI.
 > See [docs/ROADMAP.md](docs/ROADMAP.md).
 > Features listed below are *planned* unless marked done; nothing is claimed to work until it is tested.
 
@@ -17,7 +17,7 @@ paths and line references.
 | Public GitHub repository ingestion (async jobs, streaming archive reader, content-addressed files) | Done (Phase 2) |
 | Tree-sitter parsing: Python, JS/JSX, TS/TSX, Java, C, C++ (symbols, imports, calls, inheritance) + symbol search/outline API | Done (Phase 3) |
 | Structural chunking + embeddings in pgvector (fake/OpenAI/Voyage providers, dedupe, per-model HNSW) | Done (Phase 4) |
-| Hybrid code search: vector + full-text + symbol trigram, fused with RRF; filters; benchmark harness on FastAPI | Implemented (Phase 5); DB tests and first benchmark run in CI pending |
+| Hybrid code search: vector + full-text + symbol trigram, fused with RRF; filters; benchmark harness on FastAPI | Done (Phase 5) |
 | Source-grounded Q&A with validated citations | Planned (Phase 6) |
 | React frontend | Planned (Phase 7) |
 | Incremental re-indexing | Planned (Phase 8) |

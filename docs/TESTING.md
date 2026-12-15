@@ -57,7 +57,7 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | Unit tests | 270 passed (Windows, Python 3.12) |
 | ruff, ruff format, mypy --strict (`app` + `eval`) | Pass |
 | Migration SQL vs model DDL (0002-0006) | 0002-0005 compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK. 0006: generated-column expression and GIN index compared against the compiled model DDL; `alembic check` runs in CI |
-| Phase 5 against Postgres | 66 integration tests green in CI (run 49473156596). The 2 tests added after the first benchmark run first run on the next push |
+| Phase 5 against Postgres | All 68 integration tests green in CI (run 49477092524, commit `eb2395d`) |
 | Benchmark dataset | All 46 targets of `fastapi-0.140.0.json` resolve to symbols when the 0.140.0 source is parsed with our adapters (offline check) |
 | Celery app | Imports without a broker; 3 tasks registered; acks_late, prefetch=1, beat schedule verified |
 | Integration tests (53, phases 0-4) | Green in CI (run 49468638293, Postgres + pgvector service); the development laptop cannot run PostgreSQL. Earlier CI runs found 2 real bugs, both fixed with regression coverage: `dict(Result)` crash in parse stats (every ingestion failed), and re-parse deleting chunks + vectors (defeated dedupe). |
@@ -117,11 +117,32 @@ What it showed:
   first, symbol search another, so each got a single RRF vote, while `docs_src` example chunks
   found at middling ranks by all three retrievers summed three.
 * Cause 2: an exact definition match counted like any other single vote.
-* Two queries (`nl-02` JSON encoding, `nl-10` response serialisation) were missed by every mode:
-  they share no words with the code, which is what a real embedding model is for.
+* Two queries (`nl-02` JSON encoding, `nl-10` response serialisation) were missed by every mode.
+  The target functions do contain words from the query ("JSON", "Pydantic", "validate",
+  "serialize"), but other chunks ranked higher. Cause not investigated further.
 
-**Run 2: windows collapsed + exact definitions first** (ADR-030): results are added here from the
-next benchmark run, including any queries that got worse.
+**Run 2: windows collapsed + exact definitions first** (ADR-030; commit `eb2395d`, workflow run
+49477092512)
+
+| mode | hit@1 | hit@5 | hit@10 | recall@10 | P@5 | MRR@10 | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|
+| hybrid | 0.67 | 0.89 | 0.92 | 0.88 | 0.21 | 0.756 | 12.0 | 17.5 |
+| vector (fake) | 0.19 | 0.50 | 0.64 | 0.61 | 0.10 | 0.304 | 4.2 | 4.4 |
+| fulltext | 0.36 | 0.81 | 0.89 | 0.88 | 0.21 | 0.543 | 7.1 | 13.3 |
+| symbol | 0.53 | 0.58 | 0.58 | 0.57 | 0.12 | 0.556 | 3.8 | 5.8 |
+
+Hybrid MRR@10 by category, run 1 to run 2: identifier 0.724 to 1.000, mixed 0.503 to 0.917,
+**natural 0.523 to 0.492 (worse)**.
+
+* Better (9 queries): `id-01`, `id-05`, `id-06`, `id-11`, `mx-01`, `mx-03`, `mx-04`, `mx-07`, `mx-08`.
+* Worse (4 queries): `nl-01` 4 to 5, `nl-03` 2 to 3, `nl-07` 2 to 3, `nl-08` 8 to outside the top 10.
+  These queries contain no identifiers, so pinning cannot affect them; the change comes from
+  collapsing windows, which also raises big functions that are not the answer.
+* The identifier score is 1.000 largely **by construction**: those targets are the exact
+  definitions that pinning puts first. The fix was also designed on these same 36 queries, so
+  the gain is not evidence for unseen queries; that needs a held-out query set.
+* On natural-language queries hybrid (0.492) is only slightly ahead of full-text alone (0.462).
+* Latency differences between the runs are within what separate CI machines can produce.
 
 ## Running
 

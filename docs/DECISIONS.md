@@ -262,9 +262,9 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   identifier in the query is explicit intent ("go to definition"), so it is applied as a rule and
   flagged in the response (`exact_symbol`), not hidden in a score.
 * **Consequences:** Queries that name a symbol get its definition first, even when example code
-  mentions it more often; the next lines show the fused order. Re-measured on the same benchmark
-  (results in TESTING.md, including regressions). With 36 queries this is a guard against obvious
-  failures, not proof of a general improvement.
+  mentions it more often. Re-measured on the same 36 queries: hybrid MRR@10 0.586 to 0.756, but
+  natural-language queries got slightly worse (0.523 to 0.492, 4 queries down). Designed and
+  measured on the same set, so this is not proof of a general improvement (TESTING.md, run 2).
 
 ## ADR-010: Tarball download instead of git clone (Phase 2, accepted in planning)
 
