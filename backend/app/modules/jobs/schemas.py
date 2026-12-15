@@ -6,6 +6,17 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 
+class JobChanges(BaseModel):
+    """Files of the new version compared with the previous one, by path and content.
+    A renamed file counts as one removed and one added."""
+
+    base_commit: str
+    added: int
+    modified: int
+    removed: int
+    unchanged: int
+
+
 class JobOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -23,3 +34,4 @@ class JobOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    changes: JobChanges | None = None

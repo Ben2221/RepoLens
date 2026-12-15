@@ -2,7 +2,7 @@
 
 PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 
-## Current state (Phase 5)
+## Current state (Phase 8)
 
 | Migration | Content |
 |---|---|
@@ -12,6 +12,8 @@ PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 | `0004` parsing | `code_symbols`, `symbol_references`; `files.parse_status`, `files.parser_version`; `parsing` job stage |
 | `0005` chunks + embeddings | `code_chunks`, `embedding_models`, `chunk_embeddings`; `files.chunker_version`; `chunking`/`embedding` stages |
 | `0006` chunk full-text | SQL function `repolens_code_text(text)`; `code_chunks.tsv` (stored generated `tsvector`); GIN index `ix_code_chunks_tsv` |
+| `0007` conversations | `conversations`, `messages`, `message_citations`, `llm_usage` |
+| `0008` incremental | `ingestion_jobs.changes` (jsonb); `conversations.version_id` without `ON DELETE CASCADE` |
 
 ### Phase 2 tables
 
@@ -147,7 +149,7 @@ tests that use it.
 
 | Table | Main columns | Notes |
 |---|---|---|
-| `conversations` | `user_id`, `repository_id`, `version_id`, `title` | All three FKs `ON DELETE CASCADE`. Pinned to a version, so old answers keep correct line numbers after a sync |
+| `conversations` | `user_id`, `repository_id`, `version_id`, `title` | User and repository FKs `ON DELETE CASCADE`; the version FK has no action, so deleting a version cannot delete a conversation (the whole repository can still be deleted: the check runs after the cascades). Pinned to a version, so old answers keep correct line numbers after a sync |
 | `messages` | `conversation_id`, `role`, `content`, `status`, `error_code`, `stop_reason`, `model`, `prompt_version`, `input_tokens`, `output_tokens`, `invalid_citations`, `retrieval` (jsonb) | `retrieval` records the search query and the sources the model saw, to debug an answer later |
 | `message_citations` | PK `(message_id, label)`, `chunk_id` null, `path`, `start_line`, `end_line`, `symbol` | Location is copied: re-chunking deletes chunks (`chunk_id` becomes NULL), the citation still works |
 | `llm_usage` | `user_id`, `created_at`, `model`, `input_tokens`, `output_tokens` | Append-only, not linked to messages: deleting a conversation does not refund the daily budget |

@@ -118,6 +118,7 @@ const job = (repository_id: string): S["JobOut"] => ({
   created_at: NOW,
   started_at: NOW,
   finished_at: null,
+  changes: null,
 });
 
 function reset() {
@@ -136,8 +137,24 @@ function poll(r: S["RepositoryOut"]): S["RepositoryOut"] {
   const seen = (jobPolls.get(r.id) ?? 0) + 1;
   jobPolls.set(r.id, seen);
   if (seen > 2) {
+    const changes: S["JobOut"]["changes"] = r.active_version
+      ? {
+          base_commit: r.active_version.commit_sha,
+          added: 1,
+          modified: 2,
+          removed: 0,
+          unchanged: 1,
+        }
+      : null;
     r.active_version = version();
-    r.latest_job = { ...r.latest_job, status: "succeeded", stage: "done", finished_at: NOW };
+    r.latest_job = {
+      ...r.latest_job,
+      status: "succeeded",
+      stage: "done",
+      finished_at: NOW,
+      changes,
+    };
+    jobPolls.delete(r.id);
   }
   return r;
 }

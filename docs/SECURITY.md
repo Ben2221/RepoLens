@@ -55,6 +55,7 @@ Accepted trade-offs (revisit later):
 | Truncated/corrupt archives | gzip CRC + length trailer verified (tarfile's own stream mode does not) | `iter_archive` |
 | Oversized repositories | GitHub-reported size checked at connect and again before download; per-user repository quota | `RepositoryService`, pipeline |
 | Repository code execution | None: no hooks, builds, installs or interpreters are run on repository content | by design |
+| Unlimited growth through repeated syncs | One active job per repository; old versions are garbage collected (Phase 8). Versions pinned by conversations stay: their number is not limited yet | `ingestion/gc.py` |
 | Cross-tenant access | All repository/job/file queries scoped by `owner_id`; other users' resources return 404 | `RepositoryService` |
 | Malformed content in DB | NUL-containing files classified binary; non-UTF-8 not stored as text | `filters.py` |
 

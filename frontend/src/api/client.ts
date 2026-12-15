@@ -189,6 +189,7 @@ const MESSAGES: Record<string, string> = {
   repository_too_large: "This repository is too large to index.",
   repository_quota_exceeded: "You have reached the maximum number of repositories.",
   repository_not_ready: "This repository has not finished indexing yet.",
+  version_not_found: "This older version is no longer stored.",
   job_already_active: "Indexing is already running.",
   file_not_found: "This file is not in the indexed version.",
   answer_in_progress: "Still answering the previous question. Wait or stop it first.",

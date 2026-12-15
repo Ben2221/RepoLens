@@ -42,7 +42,7 @@ from app.modules.rag.context import Source
 from app.modules.rag.llm import LLMProvider, LLMRequest
 from app.modules.rag.prompts import CURRENT, PROMPTS, build_messages, fit_history
 from app.modules.rag.retrieve import retrieve_context, search_query
-from app.modules.repositories.models import VersionStatus
+from app.modules.repositories.models import Repository, VersionStatus
 from app.modules.repositories.service import RepositoryService
 from app.shared.clock import utcnow
 from app.shared.pagination import Page
@@ -104,6 +104,15 @@ class ConversationService:
         title: str | None,
     ) -> Conversation:
         repo = await self._repositories.get_owned(user, repository_id)
+        # Held until commit: keeps garbage collection (ingestion/gc.py) away between
+        # checking the version and pinning the conversation to it.
+        locked = await self._session.scalar(
+            select(Repository.id)
+            .where(Repository.id == repo.id)
+            .with_for_update(read=True, key_share=True)
+        )
+        if locked is None:
+            raise NotFoundError("Repository not found")
         version = await self._repositories.resolve_version(repo, version_id)
         if version.status != VersionStatus.READY.value:
             raise ConflictError("This version is not indexed", code="repository_not_ready")

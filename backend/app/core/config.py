@@ -133,6 +133,9 @@ class Settings(BaseSettings):
     job_lease_s: int = Field(default=300, ge=30)  # a running job must heartbeat within this
     job_max_attempts: int = Field(default=3, ge=1)
     job_requeue_after_s: int = Field(default=120, ge=10)  # sweeper re-enqueues stuck jobs
+    # Old versions (see ingestion/gc.py): always keep the newest N, and any younger than this.
+    keep_versions: int = Field(default=2, ge=1)
+    version_grace_s: int = Field(default=24 * 3600, ge=0)
     celery_task_time_limit_s: int = Field(default=1800, ge=60)
     celery_always_eager: bool = False  # tests only: run tasks inline
 

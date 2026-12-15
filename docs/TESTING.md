@@ -50,6 +50,7 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | `tests/integration/test_migrations.py` | Alembic upgrade -> downgrade -> upgrade; extensions and tables present/absent |
 | `tests/integration/test_repositories_api.py` | Connect (202 + enqueue), error mapping, duplicates by GitHub id, per-user independence, **tenant isolation**, quota, keyset pagination, sync conflict, tree/file/languages after ingestion, traversal-looking paths 404, cascade delete |
 | `tests/integration/test_ingestion_pipeline.py` | Full ingest, same-commit no-op, **content-addressed reuse across commits**, duplicate delivery, live-lease exclusion, **expired-lease takeover with fencing**, transient retry + backoff, bounded retries, permanent failure keeps previous index, DB-enforced single active job, sweeper |
+| `tests/integration/test_incremental.py` | Change report; a file left out by the limit is indexed later; garbage collection: shared files stay, pinned/active/recent versions stay, **interrupted run continues and a half-deleted commit can be indexed again**, busy repositories skipped; concurrency: **two workers with the same message**, readers see the old version until publish, repository deleted during a job, two sync clicks at once |
 | `tests/integration/test_auth_flow.py` | Real Postgres: register/login/me, citext uniqueness, enumeration-safe errors, rotation + reuse detection, per-session revocation, logout, **concurrent refresh (row lock)**, expiry, disabled users, cascade delete, hash-only storage |
 
 ### Verification status
@@ -60,8 +61,10 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | ruff, ruff format, mypy --strict (`app` + `eval`) | Pass |
 | Migration SQL vs model DDL (0002-0006) | 0002-0005 compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK. 0006: generated-column expression and GIN index compared against the compiled model DDL; `alembic check` runs in CI |
 | Phase 5 against Postgres | All 68 integration tests green in CI (run 49477092524, commit `eb2395d`) |
+| Phase 8, local | 319 backend unit tests, ruff, mypy; 24 frontend unit and 16 mocked browser tests |
+| Phase 8, integration | **Not yet run** (12 new tests in `test_incremental.py`, migration 0008): need Postgres, so CI only |
 | Phase 7, local | Backend: 319 unit tests, ruff, mypy. Frontend: 23 unit tests, 15 mocked browser tests (Chrome), types, lint, build. All mocked browser tests that existed then (14) also passed once under the production Content-Security-Policy |
-| Phase 7, Docker images and full-stack browser test | **Not yet run**: needs Docker, so CI only |
+| Phase 7, CI | All four jobs green (run 49488640067): 319 unit, 83 integration, 15 mocked browser tests, both Docker images, 2 browser tests against the running stack |
 | Phase 6 | 318 unit and 83 integration tests green in CI (run 49481823275, commit `7ac089b`); no model/migration drift |
 | Benchmark dataset | All 46 targets of `fastapi-0.140.0.json` resolve to symbols when the 0.140.0 source is parsed with our adapters (offline check) |
 | Celery app | Imports without a broker; 3 tasks registered; acks_late, prefetch=1, beat schedule verified |

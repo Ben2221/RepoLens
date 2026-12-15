@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { returnPath } from "../pages/sign-in";
-import { buildTree, fileUrl, parentFolders, parseLines } from "./code";
+import { buildTree, describeChanges, fileUrl, parentFolders, parseLines } from "./code";
 import { highlightLines } from "./highlight";
 
 const textOf = (code: string, language: string | null) =>
@@ -57,4 +57,12 @@ it("returnPath never leaves this site", () => {
     expect(returnPath({ from })).toBe("/");
   }
   expect(returnPath(null)).toBe("/");
+});
+
+it("describeChanges names only what happened", () => {
+  const base = { base_commit: "3f9c2d1e".repeat(5), added: 0, modified: 0, removed: 0 };
+  expect(describeChanges(base)).toBe("Last update: no files had changed.");
+  expect(describeChanges({ ...base, modified: 2, removed: 1 })).toBe(
+    "Last update: 2 changed, 1 removed since 3f9c2d1.",
+  );
 });

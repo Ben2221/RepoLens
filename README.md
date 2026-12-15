@@ -4,8 +4,8 @@ AI-powered repository intelligence: connect a GitHub repository and ask question
 architecture, data flow and dependencies. Every answer is grounded in the actual code, with file
 paths and line references.
 
-> **Status:** Phases 0-6 (through questions and answers) done and verified in CI; the web app
-> (Phase 7) is written and passes its local tests.
+> **Status:** Phases 0-7 (through the web app) done and verified in CI. Phase 8 (incremental
+> re-indexing) is written; its database tests are waiting for CI.
 > Answer quality with a real model has not been measured yet.
 > See [docs/ROADMAP.md](docs/ROADMAP.md).
 > Features listed below are *planned* unless marked done; nothing is claimed to work until it is tested.
@@ -21,8 +21,8 @@ paths and line references.
 | Structural chunking + embeddings in pgvector (fake/OpenAI/Voyage providers, dedupe, per-model HNSW) | Done (Phase 4) |
 | Hybrid code search: vector + full-text + symbol trigram, fused with RRF; filters; benchmark harness on FastAPI | Done (Phase 5) |
 | Source-grounded Q&A: streamed answers, server-validated citations, saved conversations; offline fake model by default, Claude API optional | Done (Phase 6) |
-| Web app: sign-in, repositories, file explorer, search, streamed chat whose citations open the marked lines | Written (Phase 7), full-stack test in CI pending |
-| Incremental re-indexing | Planned (Phase 8) |
+| Web app: sign-in, repositories, file explorer, search, streamed chat whose citations open the marked lines | Done (Phase 7) |
+| Incremental re-indexing: only changed files are parsed and embedded, change report, garbage collection of old versions | Written (Phase 8), CI pending |
 | Dependency / call graph explorer | Planned (Phase 9) |
 
 ## Technology stack

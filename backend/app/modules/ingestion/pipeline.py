@@ -355,6 +355,9 @@ class _Run:
 
     def _upsert_version(self, meta: Any, sha: str) -> tuple[uuid.UUID, bool]:
         with self.deps.session_factory() as session:
+            # Fence first, as in every write: the job row is locked before anything
+            # below the repository (same order as RepositoryService.delete).
+            _fenced_update(session, self.claim, heartbeat_at=self.deps.clock())
             session.execute(
                 update(Repository)
                 .where(Repository.id == self.claim.repository_id)
@@ -389,9 +392,7 @@ class _Run:
                     .where(RepositoryVersion.id == version.id)
                     .values(status=VersionStatus.PENDING)
                 )
-            _fenced_update(
-                session, self.claim, version_id=version.id, heartbeat_at=self.deps.clock()
-            )
+            _fenced_update(session, self.claim, version_id=version.id)
             session.commit()
             return version.id, version.status == VersionStatus.READY
 
@@ -454,25 +455,47 @@ class _Run:
 
     def _persist(self, rows: list[dict[str, Any]], version_id: uuid.UUID, processed: int) -> None:
         with self.deps.session_factory() as session:
-            session.execute(
-                pg_insert(File)
-                .values(rows)
-                .on_conflict_do_nothing(index_elements=["repository_id", "path", "blob_sha"])
+            _fenced_update(
+                session, self.claim, files_processed=processed, heartbeat_at=self.deps.clock()
             )
-            keys = [(r["path"], r["blob_sha"]) for r in rows]
-            file_ids = session.scalars(
-                select(File.id).where(
-                    File.repository_id == self.claim.repository_id,
-                    tuple_(File.path, File.blob_sha).in_(keys),
+            same_files = (
+                File.repository_id == self.claim.repository_id,
+                tuple_(File.path, File.blob_sha).in_([(r["path"], r["blob_sha"]) for r in rows]),
+            )
+            known = {
+                (f.path, f.blob_sha): f
+                for f in session.execute(
+                    select(File.id, File.path, File.blob_sha, File.skip_reason).where(*same_files)
                 )
-            ).all()
+            }
+            # Most files of a sync are known: do not send their content again.
+            new = [r for r in rows if (r["path"], r["blob_sha"]) not in known]
+            if new:
+                session.execute(
+                    pg_insert(File)
+                    .values(new)
+                    .on_conflict_do_nothing(index_elements=["repository_id", "path", "blob_sha"])
+                )
+            for row in rows:
+                f = known.get((row["path"], row["blob_sha"]))
+                # Skipped in an earlier version (file limit, older filter rules), wanted
+                # now. Without this the file would stay out until its content changes.
+                if f is not None and f.skip_reason is not None and row["skip_reason"] is None:
+                    session.execute(
+                        update(File)
+                        .where(File.id == f.id)
+                        .values(
+                            content=row["content"],
+                            line_count=row["line_count"],
+                            language=row["language"],
+                            skip_reason=None,
+                        )
+                    )
+            file_ids = session.scalars(select(File.id).where(*same_files)).all()
             session.execute(
                 pg_insert(VersionFile)
                 .values([{"version_id": version_id, "file_id": fid} for fid in file_ids])
                 .on_conflict_do_nothing()
-            )
-            _fenced_update(
-                session, self.claim, files_processed=processed, heartbeat_at=self.deps.clock()
             )
             session.commit()
         self._last_beat = time.monotonic()
@@ -652,6 +675,7 @@ class _Run:
                     .where(RepositoryVersion.id == version_id)
                     .values(stats=RepositoryVersion.stats.op("||")(literal(index_stats, JSONB)))
                 )
+            changes = self._changes(session, version_id)
             # Publish: readers switch to the new version atomically with the
             # job being marked succeeded.
             session.execute(
@@ -667,8 +691,38 @@ class _Run:
                 finished_at=now,
                 error_code=None,
                 error_detail=None,
+                changes=changes,
             )
             session.commit()
+
+    def _changes(self, session: Session, version_id: uuid.UUID) -> dict[str, Any] | None:
+        """Compare the version with the one that is active until now."""
+        base = session.execute(
+            select(RepositoryVersion.id, RepositoryVersion.commit_sha)
+            .join(Repository, Repository.active_version_id == RepositoryVersion.id)
+            .where(Repository.id == self.claim.repository_id)
+        ).one_or_none()
+        if base is None:
+            return None
+
+        def files_of(vid: uuid.UUID, name: str) -> Any:
+            return (
+                select(File.path, File.blob_sha)
+                .join(VersionFile, VersionFile.file_id == File.id)
+                .where(VersionFile.version_id == vid)
+                .subquery(name)
+            )
+
+        old, new = files_of(base.id, "old"), files_of(version_id, "new")
+        row = session.execute(
+            select(
+                func.count().filter(old.c.path.is_(None)).label("added"),
+                func.count().filter(old.c.blob_sha != new.c.blob_sha).label("modified"),
+                func.count().filter(new.c.path.is_(None)).label("removed"),
+                func.count().filter(old.c.blob_sha == new.c.blob_sha).label("unchanged"),
+            ).select_from(old.join(new, old.c.path == new.c.path, full=True))
+        ).one()
+        return {"base_commit": base.commit_sha, **row._mapping}
 
     def _index_stats(self, session: Session, version_id: uuid.UUID) -> dict[str, Any]:
         chunking = version_chunk_stats(session, version_id)

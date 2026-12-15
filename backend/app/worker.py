@@ -40,6 +40,7 @@ def create_celery(settings: Settings) -> Celery:
         timezone="UTC",
         beat_schedule={
             "requeue-stale-jobs": {"task": "maintenance.requeue_stale_jobs", "schedule": 60.0},
+            "collect-garbage": {"task": "maintenance.collect_garbage", "schedule": 3600.0},
             "purge-expired-refresh-tokens": {
                 "task": "maintenance.purge_expired_refresh_tokens",
                 "schedule": 6 * 3600.0,

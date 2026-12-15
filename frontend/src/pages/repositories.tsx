@@ -10,7 +10,7 @@ import {
 } from "../api/queries";
 import { JobStatus } from "../components/job-status";
 import { ConfirmButton, ErrorNotice, Header, Loading } from "../components/ui";
-import { plural } from "../lib/code";
+import { describeChanges, plural } from "../lib/code";
 
 export function RepositoriesPage() {
   const repositories = useRepositories();
@@ -113,7 +113,8 @@ function RepositoryRow({ repository }: { repository: Repository }) {
           {version && (
             <p className="text-muted mt-1 text-sm">
               {plural(version.indexed_file_count, "file")} indexed at{" "}
-              <code className="font-mono">{version.commit_sha.slice(0, 7)}</code>
+              <code className="font-mono">{version.commit_sha.slice(0, 7)}</code>.
+              {job?.status === "succeeded" && job.changes && ` ${describeChanges(job.changes)}`}
             </p>
           )}
         </div>

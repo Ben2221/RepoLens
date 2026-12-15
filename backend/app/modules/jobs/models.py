@@ -25,6 +25,7 @@ from __future__ import annotations
 import enum
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -39,6 +40,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infra.db import Base
@@ -118,3 +120,6 @@ class IngestionJob(Base):
     run_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the job changed compared with the version that was active before it
+    # (schemas.JobChanges). NULL: not finished, or the first indexing.
+    changes: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))

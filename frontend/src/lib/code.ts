@@ -85,3 +85,20 @@ export function formText(form: FormData, name: string): string {
   const value = form.get(name);
   return typeof value === "string" ? value : "";
 }
+
+/** One sentence about what the last update changed. */
+export function describeChanges(c: {
+  added: number;
+  modified: number;
+  removed: number;
+  base_commit: string;
+}): string {
+  const parts = [
+    c.modified > 0 && `${c.modified} changed`,
+    c.added > 0 && `${c.added} added`,
+    c.removed > 0 && `${c.removed} removed`,
+  ].filter(Boolean);
+  return parts.length > 0
+    ? `Last update: ${parts.join(", ")} since ${c.base_commit.slice(0, 7)}.`
+    : "Last update: no files had changed.";
+}

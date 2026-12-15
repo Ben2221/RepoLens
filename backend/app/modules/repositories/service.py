@@ -37,7 +37,7 @@ from app.modules.ingestion.github import (
     RepoRef,
     parse_github_url,
 )
-from app.modules.jobs.models import IngestionJob, JobKind
+from app.modules.jobs.models import ACTIVE_JOB_STATUSES, IngestionJob, JobKind
 from app.modules.jobs.queue import JobQueue
 from app.modules.jobs.schemas import JobOut
 from app.modules.repositories.models import File, Repository, RepositoryVersion, VersionFile
@@ -174,6 +174,17 @@ class RepositoryService:
 
     async def delete(self, user: User, repository_id: uuid.UUID) -> None:
         repo = await self.get_owned(user, repository_id)
+        # Lock order: a worker locks its job row first and then touches rows below the
+        # repository. Doing the same here avoids a deadlock with a running job, which
+        # then finds its job gone and stops.
+        await self._session.execute(
+            select(IngestionJob.id)
+            .where(
+                IngestionJob.repository_id == repo.id,
+                IngestionJob.status.in_(ACTIVE_JOB_STATUSES),
+            )
+            .with_for_update()
+        )
         # ON DELETE CASCADE removes versions, files, jobs. For very large
         # repositories this should become a background job (Phase 11).
         await self._session.delete(repo)
@@ -196,7 +207,8 @@ class RepositoryService:
                 raise ConflictError(
                     "An indexing job is already queued or running", code="job_already_active"
                 ) from exc
-            raise
+            # The only other constraint a race can hit: the repository was deleted.
+            raise NotFoundError("Repository not found") from exc
         await self._queue.enqueue_ingestion(job.id)
         return job
 

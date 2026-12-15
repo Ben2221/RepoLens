@@ -116,14 +116,27 @@ sequenceDiagram
   A->>DB: insert repository, version(pending), job(queued) [one transaction]
   A->>Q: enqueue job_id (after commit)
   A-->>U: 202 {job_id}
-  W->>DB: claim job, advisory lock on repository
+  W->>DB: claim job (lease + fencing token)
   W->>G: stream tarball (size-capped)
   W->>W: safe extract, filter, compute git blob sha
   W->>DB: reuse unchanged file rows (content addressing)
   W->>W: parse + chunk new/changed files only; embed chunks lacking a vector (dedupe by hash)
   W->>DB: symbols + references per batch (fenced), chunks, embeddings
-  W->>DB: resolve graph edges, flip active_version_id [one transaction]
+  W->>DB: compare with the previous version, flip active_version_id [one transaction]
 ```
+
+### Incremental sync and garbage collection (Phase 8)
+
+* **What a sync costs:** one archive download, then parsing, chunking and embedding of only the files
+  whose `(path, blob_sha)` is new. The same commit again costs no download.
+* **What it reports:** a `FULL JOIN` of the old and new version's files, stored on the job.
+* **Renames are not free.** The path is part of every chunk's header, and so of the text that is embedded.
+* **Publishing is atomic**, so readers use the old version until the new one is complete.
+* **Garbage collection** (`ingestion/gc.py`, hourly) deletes versions that are not active, not used by a
+  conversation, not among the newest two and older than a day, together with the files only they contain.
+  It works in small transactions and can be interrupted anywhere.
+* **Who waits for whom:** garbage collection locks the repository row and skips busy repositories. Workers
+  and repository deletion both lock the job row first, then rows below the repository.
 
 ### Parsing (Phase 3, implemented)
 

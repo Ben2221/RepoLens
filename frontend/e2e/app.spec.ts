@@ -116,6 +116,28 @@ test("deleting a conversation asks first", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /What do you want to know/ })).toBeVisible();
 });
 
+test("updating reports the changes and marks older conversations", async ({ page }) => {
+  await openShop(page);
+  await askQuestion(page, "How are passwords stored?");
+  await expect(page.getByRole("list", { name: "Sources" })).toBeVisible();
+  const notice = page.getByText("The repository was updated after this conversation started.");
+  await expect(notice).toHaveCount(0);
+
+  await page.getByRole("link", { name: "RepoLens" }).click();
+  const row = page.getByRole("listitem", { name: "acme/shop" });
+  await row.getByRole("button", { name: "Update" }).click();
+  await expect(row.getByRole("progressbar")).toBeVisible();
+  await expect(row.getByText("Last update: 2 changed, 1 added since 3f9c2d1.")).toBeVisible({
+    timeout: 15_000,
+  });
+
+  await row.getByRole("link", { name: "acme/shop" }).click();
+  await page.getByRole("link", { name: "How are passwords stored?" }).click();
+  await expect(notice).toBeVisible();
+  await page.getByRole("link", { name: "Ask about the current one" }).click();
+  await expect(page.getByRole("heading", { name: /What do you want to know/ })).toBeVisible();
+});
+
 test("stopping keeps the partial answer", async ({ page }) => {
   await openShop(page);
   await askQuestion(page, "slow question");

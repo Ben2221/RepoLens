@@ -61,8 +61,9 @@ class Conversation(TimestampMixin, Base):
     repository_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("repositories.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    # No cascade: garbage collection of versions must never delete a conversation.
     version_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("repository_versions.id", ondelete="CASCADE"), index=True, nullable=False
+        ForeignKey("repository_versions.id"), index=True, nullable=False
     )
     # NULL until the first question, which then becomes the title.
     title: Mapped[str | None] = mapped_column(String(200))

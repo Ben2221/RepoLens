@@ -146,7 +146,7 @@ function NewQuestion() {
 }
 
 function Conversation({ id }: { id: string }) {
-  const { repository } = useRepositoryContext();
+  const { repository, version: activeVersion } = useRepositoryContext();
   const navigate = useNavigate();
   const conversation = useConversation(id);
   const messages = useMessages(id);
@@ -223,6 +223,15 @@ function Conversation({ id }: { id: string }) {
                 />
               </div>
             </div>
+            {version && version !== activeVersion && (
+              <p className="border-line text-muted mt-3 rounded-md border px-3 py-2 text-sm">
+                The repository was updated after this conversation started. Answers here are about
+                the older version.{" "}
+                <Link className="underline" to={`/repositories/${repository.id}/ask`}>
+                  Ask about the current one
+                </Link>
+              </p>
+            )}
             <ErrorNotice error={remove.error ?? messages.error} />
             {messages.isPending && !shownLive && <Loading />}
             {messages.hasNextPage && (

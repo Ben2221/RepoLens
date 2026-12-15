@@ -78,7 +78,12 @@ All require `Authorization: Bearer`. Another user's repository or job is a `404`
 | GET | `/api/v1/repositories/{id}/files?path=&version=` | File metadata + `content` (null when skipped); `404 file_not_found` |
 | GET | `/api/v1/repositories/{id}/languages?version=` | Per-language files/bytes/lines + skip counters |
 
-`version` defaults to the repository's active (latest successfully indexed) version.
+`version` defaults to the repository's active (latest successfully indexed) version. Older versions are
+deleted after a while unless a conversation uses them (ADR-038); then they are `404 version_not_found`.
+
+A succeeded job has `changes: {base_commit, added, modified, removed, unchanged}`: the files of the new
+version compared with the one that was active before. It is `null` for the first indexing. All zeros
+except `unchanged` means that there was nothing new. A renamed file counts as removed and added.
 
 Job lifecycle: `queued -> running -> succeeded | failed`. Transient failures (GitHub 5xx,
 rate limits, network) return to `queued` with backoff; `error_code` shows the last error.

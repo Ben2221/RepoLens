@@ -362,3 +362,22 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
 * **Why:** Leaving the chat page must not stop an answer: the API stops the model when the client
   disconnects. The store also keeps the fast updates away from the query cache.
 * **Consequences:** Reloading the page still stops the answer; the part written so far is saved.
+
+## ADR-038: Old versions are garbage collected under one lock (Phase 8)
+
+* **Context:** Every synced commit adds a version. Unchanged files are shared, but links, changed files and
+  their vectors add up. Deleting them can collide with a job that is about to reuse a file, or with a new
+  conversation on the old version.
+* **Decision:** An hourly task keeps the active version, versions with conversations, the newest two and
+  everything younger than a day; it deletes the rest in batches. Each batch holds `FOR UPDATE` on the
+  repository row and first checks that no job is active. Inserting a job or a conversation needs a share
+  lock on that row, so neither can slip in between check and delete.
+* **Why not a check alone:** "no conversation uses it" can become false before the `DELETE` runs, and
+  Postgres does not repeat a subquery when the row itself was only locked, not changed.
+* **Second safety net:** the conversation's foreign key no longer cascades, so a bug here raises an error
+  instead of deleting a conversation.
+* **Alternatives:** reference counts on files (every writer must maintain them; they drift); deleting in the
+  sync job (slower syncs, and nothing cleans up repositories that are never synced again); partitions per
+  version (files are shared between versions).
+* **Consequences:** New syncs and conversations of a repository wait while one batch is deleted. Vectors of
+  an embedding model that is no longer used are *not* deleted: switching back would mean paying again.

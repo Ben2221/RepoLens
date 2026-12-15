@@ -585,12 +585,30 @@ export interface components {
             /** Symbols */
             symbols: components["schemas"]["SymbolOut"][];
         };
+        /**
+         * JobChanges
+         * @description Files of the new version compared with the previous one, by path and content.
+         *     A renamed file counts as one removed and one added.
+         */
+        JobChanges: {
+            /** Added */
+            added: number;
+            /** Base Commit */
+            base_commit: string;
+            /** Modified */
+            modified: number;
+            /** Removed */
+            removed: number;
+            /** Unchanged */
+            unchanged: number;
+        };
         /** JobOut */
         JobOut: {
             /** Attempts */
             attempts: number;
             /** Bytes Downloaded */
             bytes_downloaded: number;
+            changes?: components["schemas"]["JobChanges"] | null;
             /**
              * Created At
              * Format: date-time

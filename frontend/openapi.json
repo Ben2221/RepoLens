@@ -435,6 +435,40 @@
         "title": "FileOutlineOut",
         "type": "object"
       },
+      "JobChanges": {
+        "description": "Files of the new version compared with the previous one, by path and content.\nA renamed file counts as one removed and one added.",
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "base_commit": {
+            "title": "Base Commit",
+            "type": "string"
+          },
+          "modified": {
+            "title": "Modified",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_commit",
+          "added",
+          "modified",
+          "removed",
+          "unchanged"
+        ],
+        "title": "JobChanges",
+        "type": "object"
+      },
       "JobOut": {
         "properties": {
           "attempts": {
@@ -444,6 +478,16 @@
           "bytes_downloaded": {
             "title": "Bytes Downloaded",
             "type": "integer"
+          },
+          "changes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobChanges"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "format": "date-time",

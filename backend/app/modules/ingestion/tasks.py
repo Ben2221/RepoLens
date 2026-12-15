@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.infra.db import create_sync_engine
 from app.modules.ingestion.filters import FileFilter
+from app.modules.ingestion.gc import collect_garbage
 from app.modules.ingestion.github import GitHubClient
 from app.modules.ingestion.pipeline import (
     IngestionDeps,
@@ -67,6 +68,12 @@ def requeue_stale_jobs() -> int:
     if job_ids:
         log.info("stale_jobs_requeued", count=len(job_ids))
     return len(job_ids)
+
+
+@celery_app.task(name="maintenance.collect_garbage")
+def collect_old_versions() -> int:
+    deps = worker_deps()
+    return collect_garbage(deps.session_factory, deps.settings, utcnow()).versions
 
 
 @celery_app.task(name="maintenance.purge_expired_refresh_tokens")
