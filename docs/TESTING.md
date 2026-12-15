@@ -58,6 +58,7 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | ruff, ruff format, mypy --strict (`app` + `eval`) | Pass |
 | Migration SQL vs model DDL (0002-0006) | 0002-0005 compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK. 0006: generated-column expression and GIN index compared against the compiled model DDL; `alembic check` runs in CI |
 | Phase 5 against Postgres | All 68 integration tests green in CI (run 49477092524, commit `eb2395d`) |
+| Phase 6 | 318 unit and 83 integration tests green in CI (run 49481823275, commit `7ac089b`); no model/migration drift |
 | Benchmark dataset | All 46 targets of `fastapi-0.140.0.json` resolve to symbols when the 0.140.0 source is parsed with our adapters (offline check) |
 | Celery app | Imports without a broker; 3 tasks registered; acks_late, prefetch=1, beat schedule verified |
 | Integration tests (53, phases 0-4) | Green in CI (run 49468638293, Postgres + pgvector service); the development laptop cannot run PostgreSQL. Earlier CI runs found 2 real bugs, both fixed with regression coverage: `dict(Result)` crash in parse stats (every ingestion failed), and re-parse deleting chunks + vectors (defeated dedupe). |
@@ -158,7 +159,27 @@ Hybrid MRR@10 by category, run 1 to run 2: identifier 0.724 to 1.000, mixed 0.50
 * On natural-language queries hybrid (0.492) is only slightly ahead of full-text alone (0.462).
 * Latency differences between the runs are within what separate CI machines can produce.
 
-**Held-out queries:** first run pending (workflow step "held-out queries").
+**Held-out queries, first run** (same ranking code as run 2; commit `7ac089b`, workflow run 49481823324)
+
+| mode | hit@1 | hit@5 | hit@10 | recall@10 | P@5 | MRR@10 | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|
+| hybrid | 0.58 | 0.67 | 0.71 | 0.71 | 0.18 | 0.630 | 12.3 | 17.7 |
+| vector (fake) | 0.25 | 0.42 | 0.42 | 0.42 | 0.11 | 0.326 | 4.1 | 4.3 |
+| fulltext | 0.38 | 0.58 | 0.71 | 0.69 | 0.16 | 0.484 | 6.9 | 11.3 |
+| symbol | 0.46 | 0.50 | 0.50 | 0.50 | 0.11 | 0.479 | 4.0 | 6.4 |
+
+MRR@10 by category (identifier / natural / mixed): hybrid 1.000 / 0.302 / 0.917;
+fulltext 0.917 / 0.350 / 0.319; symbol 1.000 / 0.000 / 0.917; vector 0.583 / 0.111 / 0.500.
+
+* Hybrid is again the best mode overall (0.630; 0.756 on the main set). The two sets contain different
+  questions, so the difference mixes query difficulty with any overfitting to the main set.
+* **Queries that name an identifier work on unseen queries too** (1.000 and 0.917, the same as on the
+  main set). That is expected from the pinning rule, not a sign of better ranking in general.
+* **Natural-language questions are weak:** MRR@10 0.302, and 7 of 12 have no correct result in the top
+  10. Full-text alone scores slightly higher (0.350, one more query found).
+* This limits answers too: the model can only explain code that search found. The main suspect is the
+  fake embedder, which matches words and not meaning; measuring with a real embedding model
+  comes before further ranking changes.
 
 ## Running
 
