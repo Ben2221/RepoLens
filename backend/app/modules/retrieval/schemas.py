@@ -49,6 +49,9 @@ class SearchHit(BaseModel):
     exact_symbol: bool = Field(
         description="Exact definition of an identifier in the query; such hits are listed first"
     )
+    rerank_score: float | None = Field(
+        default=None, description="Cross-encoder score, if a reranker is configured"
+    )
 
 
 class SearchResponse(BaseModel):
@@ -59,5 +62,8 @@ class SearchResponse(BaseModel):
     identifiers: list[str]
     embedding_model: str | None
     retrievers: dict[str, RetrieverOut]
+    reranker: RetrieverOut | None = Field(
+        default=None, description="null: no reranker configured, or mode is not hybrid"
+    )
     took_ms: float
     items: list[SearchHit]

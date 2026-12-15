@@ -33,6 +33,10 @@ uv run uvicorn app.main:app --reload
 | Apply migrations | `uv run alembic upgrade head` |
 | Add dependency | `uv add <pkg>` / `uv add --dev <pkg>` |
 | Local demo without a database | `uv run python scripts/demo_local.py <folder> "<query>" [--answer] [--show-file rel/path.py]` (parse, chunk, fake-embed, in-memory cosine search; `--answer` streams an answer with citations, from the fake model unless `REPOLENS_LLM_PROVIDER=anthropic`) |
+| Search benchmark | `uv run python -m eval.run --source <fastapi checkout> --dataset eval/datasets/fastapi-0.140.0.json` (add `--modes hybrid,hybrid+rerank`; needs a database) |
+| Answer quality (**billed**) | `REPOLENS_LLM_PROVIDER=anthropic uv run python -m eval.answers --source <fastapi checkout> --dataset eval/datasets/fastapi-0.140.0-answers.json --limit 3` |
+| Load and scale test | `uv run python -m eval.load --source <fastapi checkout> --dataset eval/datasets/fastapi-0.140.0.json` (an empty database: it writes many rows) |
+| Local embeddings | `uv sync --extra local`, then `REPOLENS_EMBEDDING_PROVIDER=local` for API **and** worker |
 | Retrieval benchmark | needs a migrated database: `uv run python -m eval.run --source <checkout> --dataset eval/datasets/fastapi-0.140.0.json` |
 
 All commands run from `backend/`: `uv` finds the project through `backend/pyproject.toml`. Run

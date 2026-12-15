@@ -228,7 +228,7 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   (`plainto_tsquery`: a natural question rarely has every word in one chunk).
 * **Consequences:** One tokenizer for both sides, no application code on the write path. No IDF:
   common words count as much as rare ones, which the RRF fusion and the other retrievers partly
-  offset; measured by the benchmark's `fulltext` row.
+  offset; measured by the benchmark's `fulltext` row. **Changed in Phase 10:** ADR-041 adds IDF.
 
 ## ADR-028: Symbol retriever only for code-like identifiers
 
@@ -278,7 +278,7 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
 * **Why:** Scores from different retrievers are not comparable (cosine distance, `ts_rank_cd`,
   trigram similarity); RRF needs no calibration and rewards agreement between retrievers.
 * **Alternatives:** weighted score sums (need per-retriever normalisation that shifts with the
-  corpus); a learned reranker (needs labelled data; Phase 10).
+  corpus); a reranker (tried in Phase 10, ADR-043).
 * **Consequences:** k and weights are settings to tune against the benchmark, not assumed optimal.
 
 ## ADR-012: Server-side citation validation (implemented in Phase 6)
@@ -291,7 +291,7 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   tie the format to one provider); letting the model write `path:line` and checking it afterwards
   (the reader would already have seen the wrong one).
 * **Consequences:** A citation proves that the source exists and was shown to the model, *not* that it
-  supports the sentence. That needs a faithfulness evaluation (Phase 10). Dropped ids are counted per
+  supports the sentence. That is what `eval/answers.py` is for (Phase 10). Dropped ids are counted per
   message (`invalid_citations`), so a bad prompt or model shows up in the data.
 
 ## ADR-031: An answer is stored before it is generated (Phase 6)
@@ -414,3 +414,46 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
 * **Consequences:** The same edge is stored once per kept version (garbage collection keeps few). After a
   parser upgrade, the graph of an older version that a conversation still uses is gone (`409`); its files and
   citations are not affected.
+
+## ADR-041: Rare words count more in full-text search (Phase 10)
+
+* **Context:** Natural-language questions were the weak spot of the benchmark. `ts_rank_cd` knows nothing about
+  the corpus, so with an OR query the chunk that repeats a common word most often wins.
+* **Decision:** Score each word of the query alone with `ts_rank`, multiply by its inverse document frequency
+  within the searched version and filters, add up. No length normalisation. Replaces the ranking of ADR-027.
+* **Why this form:** it needs no extension and no stored statistics; the counts come from the rows that matched
+  anyway. In the offline comparison it beat BM25 itself on both query sets (TESTING.md), probably
+  because chunks already have a maximum size.
+* **Alternatives:** a BM25 extension (ParadeDB, not available on most hosted Postgres); a separate search engine
+  (another system to run and keep in sync).
+* **Consequences:** Every matching row is scored, so latency grows with the number of matches in a version;
+  `eval.load` measures it. Scores of different versions are not comparable.
+
+## ADR-042: Local embedding model as an option; fake vectors do not vote (Phase 10)
+
+* **Context:** Search by meaning needed a paid API. Nothing about a real model could be measured, or used, without
+  a key.
+* **Decision:** Provider `local`: an open ONNX model through `fastembed`, an optional dependency. The default
+  stays `fake`, for a small installation and fast tests, but its vectors no longer take part in hybrid search.
+* **Model:** `bge-small-en-v1.5` (384 dimensions, 67 MB). Vector search alone on the main set, MRR@10: bge-small
+  0.692, `granite-embedding-small` 0.753 but clearly slower to index (not timed under equal conditions), `potion-retrieval-32M` 0.385,
+  `arctic-embed-s` 0.214 (too low to be plausible; possibly a pooling problem in our setup, not investigated).
+* **Consequences:** Indexing is limited by the CPU (about 110 s for 2,062 chunks on the laptop). Changing the
+  provider needs an update of every repository, because vectors of different models are not comparable.
+
+## ADR-043: Reranking is available but off (Phase 10)
+
+* **Decision:** A cross-encoder can reorder the best 20 results, behind exact definitions. Default: off.
+* **Why off:** the larger development set showed no gain in MRR, the small main set did; it adds more than a
+  second per query on a laptop CPU. Finding more targets in the top 10 may still help answers.
+* **Revisit** when the CI benchmark (`hybrid+rerank` rows) or a GPU changes either side of that trade.
+
+## ADR-044: Answers get callers and callees as context (Phase 10)
+
+* **Context:** "Who calls X?" names X, and search finds X. The callers do not resemble the question.
+* **Decision:** Add up to 6 chunks from the other end of the graph's links. Default `spare`: after all search
+  results, so they only use tokens that would stay empty and cannot push out a result.
+* **Alternative:** `early`, in front of the lower-ranked results: more callers, fewer search results. The benchmark
+  reports both; the default follows its result.
+* **Consequences:** Prompts get longer, so answers cost more. Each source records in the stored trace whether it
+  came from search or from the graph.

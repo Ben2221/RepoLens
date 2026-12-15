@@ -170,12 +170,15 @@ Response (values illustrative):
 ```
 
 * `score` is the RRF score: comparable within one response only. `ranks`/`scores` show which
-  retriever found the chunk and its raw score (cosine similarity, `ts_rank_cd`, trigram
+  retriever found the chunk and its raw score (cosine similarity, IDF-weighted `ts_rank`, trigram
   similarity + 1 for a qualified-name match).
 * `exact_symbol`: the chunk holds an exact definition of an identifier in the query (qualified
   match for dotted identifiers); up to 3 such hits are listed first. A function split into
   several windows appears once (its best-ranked window; `metadata.part`/`parts` say which).
-* Retriever `status`: `ok`, `skipped` (not requested, or no identifiers for `symbol`),
+* `reranker` (same shape as a retriever) is `null` unless a reranker is configured and `mode` is `hybrid`.
+  Reranked hits have a `rerank_score`; `score` stays the RRF score, so it is no longer sorted.
+* Retriever `status`: `ok`, `skipped` (not requested, no identifiers for `symbol`, or no vote for `vector`:
+  the fake embeddings),
   `unavailable` (no vectors for the configured model), `error` (provider failure; detail = code).
 * POST, not GET: the body carries filters. The request changes nothing.
 

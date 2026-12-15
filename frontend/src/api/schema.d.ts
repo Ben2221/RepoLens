@@ -1077,6 +1077,11 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Rerank Score
+             * @description Cross-encoder score, if a reranker is configured
+             */
+            rerank_score?: number | null;
+            /**
              * Score
              * @description RRF score (comparable within one response only)
              */
@@ -1129,6 +1134,8 @@ export interface components {
             mode: components["schemas"]["SearchMode"];
             /** Query */
             query: string;
+            /** @description null: no reranker configured, or mode is not hybrid */
+            reranker?: components["schemas"]["RetrieverOut"] | null;
             /** Retrievers */
             retrievers: {
                 [key: string]: components["schemas"]["RetrieverOut"];

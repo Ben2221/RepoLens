@@ -1,0 +1,50 @@
+{
+  "name": "fastapi-0.140.0-relations",
+  "description": "Questions about how two pieces of code relate. Each names one end; the targets are the other end, taken from the source by hand. Built to measure graph expansion of the answer context, so it favours it: plain search is not designed to find callers. Use the other two datasets to see what expansion costs on ordinary questions.",
+  "repository": {
+    "url": "https://github.com/fastapi/fastapi",
+    "ref": "0.140.0",
+    "include": [
+      "fastapi/",
+      "docs_src/"
+    ]
+  },
+  "queries": [
+    {"id": "rel-01", "category": "mixed", "query": "which functions call solve_dependencies",
+     "targets": [{"path": "fastapi/routing.py", "symbol": "get_request_handler"}, {"path": "fastapi/routing.py", "symbol": "get_websocket_app"}, {"path": "fastapi/routing.py", "symbol": "_FrontendRouteGroup._solve_dependencies"}]},
+    {"id": "rel-02", "category": "mixed", "query": "what calls serialize_response",
+     "targets": [{"path": "fastapi/routing.py", "symbol": "get_request_handler"}]},
+    {"id": "rel-03", "category": "mixed", "query": "where is deep_dict_update used",
+     "targets": [{"path": "fastapi/openapi/utils.py", "symbol": "get_openapi_path"}]},
+    {"id": "rel-04", "category": "mixed", "query": "who calls get_authorization_scheme_param",
+     "targets": [{"path": "fastapi/security/http.py", "symbol": "HTTPBase.__call__"}, {"path": "fastapi/security/http.py", "symbol": "HTTPBasic.__call__"}, {"path": "fastapi/security/http.py", "symbol": "HTTPBearer.__call__"}, {"path": "fastapi/security/http.py", "symbol": "HTTPDigest.__call__"}, {"path": "fastapi/security/oauth2.py", "symbol": "OAuth2PasswordBearer.__call__"}, {"path": "fastapi/security/oauth2.py", "symbol": "OAuth2AuthorizationCodeBearer.__call__"}]},
+    {"id": "rel-05", "category": "mixed", "query": "what does solve_dependencies call to read the request body",
+     "targets": [{"path": "fastapi/dependencies/utils.py", "symbol": "request_body_to_args"}]},
+    {"id": "rel-06", "category": "mixed", "query": "what does get_openapi use to collect the fields of all routes",
+     "targets": [{"path": "fastapi/openapi/utils.py", "symbol": "get_fields_from_routes"}]},
+    {"id": "rel-07", "category": "mixed", "query": "where is get_path_param_names used",
+     "targets": [{"path": "fastapi/dependencies/utils.py", "symbol": "get_dependant"}]},
+    {"id": "rel-08", "category": "mixed", "query": "which function calls analyze_param",
+     "targets": [{"path": "fastapi/dependencies/utils.py", "symbol": "get_dependant"}]},
+    {"id": "rel-09", "category": "mixed", "query": "who calls ensure_multipart_is_installed",
+     "targets": [{"path": "fastapi/dependencies/utils.py", "symbol": "analyze_param"}]},
+    {"id": "rel-10", "category": "mixed", "query": "where is _merge_lifespan_context called",
+     "targets": [{"path": "fastapi/routing.py", "symbol": "APIRouter.include_router"}]},
+    {"id": "rel-11", "category": "mixed", "query": "what calls run_endpoint_function",
+     "targets": [{"path": "fastapi/routing.py", "symbol": "get_request_handler"}]},
+    {"id": "rel-12", "category": "mixed", "query": "helpers called by request_params_to_args",
+     "targets": [{"path": "fastapi/dependencies/utils.py", "symbol": "_get_multidict_value"}, {"path": "fastapi/dependencies/utils.py", "symbol": "_validate_value_with_model_field"}]},
+    {"id": "rel-13", "category": "mixed", "query": "which code calls get_body_field",
+     "targets": [{"path": "fastapi/routing.py", "symbol": "_populate_api_route_state"}]},
+    {"id": "rel-14", "category": "mixed", "query": "where is contextmanager_in_threadpool used",
+     "targets": [{"path": "fastapi/dependencies/utils.py", "symbol": "_solve_generator"}]},
+    {"id": "rel-15", "category": "mixed", "query": "what does get_openapi_path call to describe security",
+     "targets": [{"path": "fastapi/openapi/utils.py", "symbol": "get_openapi_security_definitions"}]},
+    {"id": "rel-16", "category": "mixed", "query": "who calls get_openapi_path",
+     "targets": [{"path": "fastapi/openapi/utils.py", "symbol": "get_openapi"}]},
+    {"id": "rel-17", "category": "mixed", "query": "what classes extend APIKeyBase",
+     "targets": [{"path": "fastapi/security/api_key.py", "symbol": "APIKeyQuery"}, {"path": "fastapi/security/api_key.py", "symbol": "APIKeyHeader"}, {"path": "fastapi/security/api_key.py", "symbol": "APIKeyCookie"}]},
+    {"id": "rel-18", "category": "mixed", "query": "what calls get_swagger_ui_html",
+     "targets": [{"path": "fastapi/applications.py", "symbol": "FastAPI.setup"}]}
+  ]
+}

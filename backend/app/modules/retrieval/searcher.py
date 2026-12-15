@@ -9,6 +9,7 @@ Flow for ``mode=hybrid``::
       '-- await embedding -> vector retriever (SQL)
     -> windows of one big function count as one result (collapse_groups)
     -> RRF fusion -> exact definitions of query identifiers first (pin_first)
+    -> optional: a cross-encoder reorders the best candidates (rerank.py)
     -> top `limit` -> load chunk rows
 
 The two steps around RRF came from the first benchmark run (TESTING.md):
@@ -48,6 +49,7 @@ from app.modules.embeddings.providers import EmbeddingProvider, EmbeddingProvide
 from app.modules.repositories.models import File
 from app.modules.retrieval.fusion import Fused, collapse_groups, pin_first, rrf
 from app.modules.retrieval.query import analyze_query
+from app.modules.retrieval.rerank import Reranker
 from app.modules.retrieval.retrievers import (
     Hit,
     ModelRef,
@@ -88,6 +90,7 @@ class SearchItem:
     ranks: dict[str, int]
     scores: dict[str, float]
     exact_symbol: bool = False
+    rerank_score: float | None = None
 
 
 @dataclass(slots=True)
@@ -97,15 +100,21 @@ class SearchOutcome:
     identifiers: list[str]
     embedding_model: str | None
     took_ms: float = 0.0
+    reranker: RetrieverReport | None = None  # None: not configured or not used in this mode
 
 
 class HybridSearcher:
     def __init__(
-        self, session: AsyncSession, embedder: EmbeddingProvider | None, settings: Settings
+        self,
+        session: AsyncSession,
+        embedder: EmbeddingProvider | None,
+        settings: Settings,
+        reranker: Reranker | None = None,
     ) -> None:
         self._session = session
         self._embedder = embedder
         self._settings = settings
+        self._reranker = reranker
 
     async def search(
         self,
@@ -123,6 +132,11 @@ class HybridSearcher:
         wanted = set(RETRIEVERS) if mode is SearchMode.HYBRID else {mode.value}
         reports = {name: RetrieverReport("skipped") for name in RETRIEVERS}
         rankings: dict[str, list[Hit]] = {}
+
+        weights = {"vector": self._settings.vector_weight}
+        if mode is SearchMode.HYBRID and weights["vector"] == 0:
+            wanted.discard("vector")
+            reports["vector"] = RetrieverReport("skipped", detail="no vote for this model")
 
         embedding_task: asyncio.Task[list[list[float]]] | None = None
         model = await self._model() if "vector" in wanted else None
@@ -214,16 +228,48 @@ class HybridSearcher:
             if h.exact
         ]
         fused = pin_first(
-            rrf(collapsed, k=self._settings.search_rrf_k), exact, max_pinned=MAX_PINNED
-        )[:limit]
-        items = await self._load(fused, raw, set(exact))
+            rrf(collapsed, k=self._settings.search_rrf_k, weights=weights),
+            exact,
+            max_pinned=MAX_PINNED,
+        )
+        reranking = self._reranker if mode is SearchMode.HYBRID else None
+        keep = limit if reranking is None else max(limit, self._settings.search_rerank_depth)
+        items = await self._load(fused[:keep], raw, set(exact))
+        rerank_report = None
+        if reranking is not None and items:
+            items, rerank_report = await self._rerank(reranking, analysis.text, items)
+            items = items[:limit]
         return SearchOutcome(
             items=items,
             retrievers=reports,
             identifiers=[i.qualified for i in analysis.identifiers],
             embedding_model=self._embedder.spec.label if self._embedder else None,
             took_ms=(time.perf_counter() - started) * 1000,
+            reranker=rerank_report,
         )
+
+    async def _rerank(
+        self, reranker: Reranker, query: str, items: list[SearchItem]
+    ) -> tuple[list[SearchItem], RetrieverReport]:
+        """Reorder the first ``search_rerank_depth`` items. Exact definitions of a name
+        in the query stay in front: the model only reads text and often prefers code
+        that *uses* the name. A failing model costs the better order, not the search."""
+        depth = self._settings.search_rerank_depth
+        head, tail = items[:depth], items[depth:]
+        t0 = time.perf_counter()
+        texts = [f"{i.chunk.header}\n\n{i.chunk.content}" for i in head]
+        try:
+            scores = await anyio.to_thread.run_sync(reranker.score, query, texts)
+        except Exception as exc:
+            log.warning("rerank_failed", error=type(exc).__name__, model=reranker.name)
+            return items, RetrieverReport("error", detail="rerank_failed")
+        for item, score in zip(head, scores, strict=True):
+            item.rerank_score = score
+        pinned = [i for i in head if i.exact_symbol][:MAX_PINNED]
+        rest = [i for i in head if not any(i is p for p in pinned)]
+        rest.sort(key=lambda i: -(i.rerank_score or 0.0))  # stable: ties keep the fused order
+        ms = (time.perf_counter() - t0) * 1000
+        return [*pinned, *rest, *tail], RetrieverReport("ok", hits=len(head), ms=ms)
 
     async def _timed(self, reports: dict[str, RetrieverReport], name: str, coro: Any) -> list[Hit]:
         t0 = time.perf_counter()

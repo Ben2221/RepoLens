@@ -44,6 +44,7 @@ from app.modules.rag.prompts import CURRENT, PROMPTS, build_messages, fit_histor
 from app.modules.rag.retrieve import retrieve_context, search_query
 from app.modules.repositories.models import Repository, VersionStatus
 from app.modules.repositories.service import RepositoryService
+from app.modules.retrieval.rerank import Reranker
 from app.shared.clock import utcnow
 from app.shared.pagination import Page
 
@@ -190,6 +191,7 @@ class ConversationService:
         *,
         embedder: EmbeddingProvider | None,
         llm: LLMProvider,
+        reranker: Reranker | None = None,
     ) -> PendingAnswer:
         settings = self._settings
         conversation = await self.get_owned(user, conversation_id)
@@ -205,6 +207,7 @@ class ConversationService:
             settings,
             version_id=conversation.version_id,
             query=search_query(question, turns[-1][0] if turns else None),
+            reranker=reranker,
         )
         history = fit_history(turns, max_tokens=settings.answer_history_tokens)
         request = LLMRequest(

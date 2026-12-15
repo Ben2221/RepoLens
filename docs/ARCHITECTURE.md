@@ -223,13 +223,15 @@ parse (Phase 3) -> chunk files whose chunker_version is outdated (batches of 100
 POST /repositories/{id}/search  -> ownership + version check (RepositoryService)
   analyze query: code-like identifiers (snake_case, camelCase, dotted, `quoted`, single word)
   |-- start query embedding in a worker thread (network; overlaps the SQL below)
-  |-- full-text:  code_chunks.tsv @@ OR-query of the query's lexemes, ts_rank_cd     (GIN)
+  |-- full-text:  code_chunks.tsv @@ OR-query of the query's lexemes, weighted by rarity (GIN)
   |-- symbol:     code_symbols.name % identifier (trigram), mapped to the chunk holding it
   |               (only when the query has identifiers)                             (GIN trgm)
   '-- vector:     embedding::vector(D) <=> query, model_id literal, iterative scan  (HNSW)
   -> windows of one split function count as one result (best-ranked window represents it)
   -> Reciprocal Rank Fusion (k = 60) over the three rankings
-  -> exact definitions of query identifiers first (at most 3) -> top `limit` -> load chunks
+  -> exact definitions of query identifiers first (at most 3)
+  -> optional: cross-encoder reorders the best 20 (REPOLENS_SEARCH_RERANKER=local)
+  -> top `limit` -> load chunks
 ```
 
 * **Module:** `app/modules/retrieval/`: `query.py` (identifier detection), `retrievers.py` (the
@@ -243,6 +245,10 @@ POST /repositories/{id}/search  -> ownership + version check (RepositoryService)
   and the query, so `getUserById`, `get_user_by_id` and "get user by id" meet (ADR-027).
 * **Grouping and pinning** around RRF were added after the first benchmark run showed hybrid
   losing exact identifier matches to example code (ADR-030, TESTING.md).
+* **Local models** (`core/local_models.py`, optional extra `local`): embeddings (`bge-small-en-v1.5`) and the
+  reranker run as ONNX models on the CPU, without a key. Both load when the process starts; the reranker
+  handles one query at a time (ADR-042, ADR-043).
+* **The fake embeddings do not vote** in hybrid search (`vector` is `skipped`); `mode=vector` still works.
 * **Degradation:** if the embedding provider fails, or the configured model has no vectors for the
   data, hybrid search answers from the other two and the response says so
   (`retrievers.vector.status`); `mode=vector` returns 503.
@@ -261,6 +267,7 @@ POST /conversations/{id}/messages
      -> hybrid search on the conversation's pinned version (a follow-up without identifiers
         also searches with the previous question's words)
      -> other windows of a split function the question names
+     -> callers and callees of the code found (code graph), in the space that is left
      -> pack sources C1..Cn into a token budget
      -> INSERT question + answer(status=streaming), COMMIT   (connection back to the pool)
   2. no database: prompt -> LLM stream -> citation filter -> SSE to the client
@@ -285,6 +292,8 @@ POST /conversations/{id}/messages
   (`REPOLENS_LLM_REFUSAL_FALLBACK=false` turns it off).
 * **Nothing found, no model call:** without sources there is nothing to ground an answer in, so a fixed
   text is returned.
-* **Not done:** reranking (Phase 10), graph expansion of the context (Phase 10), a local model provider.
+* **Graph context** (`rag/neighbors.py`, ADR-044): follows the links of the definitions a question names,
+  otherwise of the three best results. A caller is shown by the chunk that contains the call.
+* **Not done:** a local language model provider.
 
 Key decisions behind these pipelines are recorded in [DECISIONS.md](DECISIONS.md).

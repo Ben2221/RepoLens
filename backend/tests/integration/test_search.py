@@ -4,6 +4,7 @@ graceful degradation, tenant isolation, validation and rate limiting."""
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
@@ -198,6 +199,63 @@ async def test_fulltext_stems_and_splits_identifiers(
     assert empty["items"] == []
 
 
+async def test_fulltext_prefers_rare_words(
+    db_client: httpx.AsyncClient, ctx: dict[str, Any]
+) -> None:
+    """Every window of process_order says "order" dozens of times; "yaml" is only in one
+    chunk. Counting occurrences alone would put all the windows first."""
+    result = await search(db_client, ctx, query="order yaml", mode="fulltext")
+    assert top(result)[0] == "app/config.py"
+    assert {i["path"] for i in result["items"]} >= {"app/config.py", "app/orders.py"}
+    # Statistics follow the filter: only one chunk is left, and it is still found.
+    one = await search(
+        db_client, ctx, query="yaml", mode="fulltext", filters={"path_prefix": "app/config"}
+    )
+    assert [i["path"] for i in one["items"]] == ["app/config.py"]
+
+
+class PrefersConfig:
+    """A cross-encoder that likes one file, whatever the question."""
+
+    name = "test/reranker"
+
+    def __init__(self) -> None:
+        self.failing = False
+
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        if self.failing:
+            raise RuntimeError("model crashed")
+        return [1.0 if "app/config.py" in t else 0.0 for t in texts]
+
+
+async def test_reranker_reorders_behind_exact_definitions(
+    app_with_embedder: FastAPI, db_client: httpx.AsyncClient, ctx: dict[str, Any]
+) -> None:
+    plain = await search(db_client, ctx, query="password storage path")
+    assert plain["reranker"] is None
+    assert top(plain)[0] != "app/config.py"
+
+    reranker = PrefersConfig()
+    app_with_embedder.state.reranker = reranker
+    ranked = await search(db_client, ctx, query="password storage path", limit=2)
+    assert ranked["reranker"]["status"] == "ok"
+    assert len(ranked["items"]) == 2
+    assert top(ranked)[0] == "app/config.py"
+    assert ranked["items"][0]["rerank_score"] == 1.0
+
+    named = await search(db_client, ctx, query="hash_password and the config path")
+    assert named["items"][0]["exact_symbol"] is True
+    assert named["items"][1]["path"] == "app/config.py"
+
+    only_text = await search(db_client, ctx, query="password storage path", mode="fulltext")
+    assert only_text["reranker"] is None  # single retrievers stay comparable
+
+    reranker.failing = True
+    failed = await search(db_client, ctx, query="password storage path")
+    assert failed["reranker"]["status"] == "error"
+    assert [i["chunk_id"] for i in failed["items"]] == [i["chunk_id"] for i in plain["items"]]
+
+
 async def test_symbol_mode_qualified_and_fuzzy(
     db_client: httpx.AsyncClient, ctx: dict[str, Any]
 ) -> None:
@@ -241,6 +299,18 @@ async def test_provider_outage_degrades_hybrid_and_fails_vector_mode(
     )
     assert r.status_code == 503
     assert r.json()["code"] == "vector_search_unavailable"
+
+
+async def test_fake_vectors_have_no_vote_by_default(
+    app_with_embedder: FastAPI, db_client: httpx.AsyncClient, ctx: dict[str, Any]
+) -> None:
+    settings = app_with_embedder.state.settings
+    app_with_embedder.state.settings = settings.model_copy(update={"search_vector_weight": None})
+    result = await search(db_client, ctx, query="hash_password")
+    assert result["retrievers"]["vector"]["status"] == "skipped"
+    assert top(result)[0] == "app/auth.py"
+    alone = await search(db_client, ctx, query="verify password", mode="vector")
+    assert alone["retrievers"]["vector"]["status"] == "ok"  # still there to be measured
 
 
 async def test_model_without_vectors_is_reported_unavailable(

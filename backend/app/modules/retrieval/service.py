@@ -12,6 +12,7 @@ from app.core.config import Settings
 from app.modules.auth.models import User
 from app.modules.embeddings.providers import EmbeddingProvider
 from app.modules.repositories.service import RepositoryService
+from app.modules.retrieval.rerank import Reranker
 from app.modules.retrieval.retrievers import SearchFilters
 from app.modules.retrieval.schemas import RetrieverOut, SearchHit, SearchRequest, SearchResponse
 from app.modules.retrieval.searcher import HybridSearcher
@@ -24,9 +25,10 @@ class RetrievalService:
         repositories: RepositoryService,
         embedder: EmbeddingProvider | None,
         settings: Settings,
+        reranker: Reranker | None = None,
     ) -> None:
         self._repositories = repositories
-        self._searcher = HybridSearcher(session, embedder, settings)
+        self._searcher = HybridSearcher(session, embedder, settings, reranker)
 
     async def search(
         self, user: User, repository_id: uuid.UUID, body: SearchRequest
@@ -53,6 +55,9 @@ class RetrievalService:
                 name: RetrieverOut(**dataclasses.asdict(report))
                 for name, report in outcome.retrievers.items()
             },
+            reranker=(
+                RetrieverOut(**dataclasses.asdict(outcome.reranker)) if outcome.reranker else None
+            ),
             took_ms=round(outcome.took_ms, 2),
             items=[
                 SearchHit(
@@ -70,6 +75,7 @@ class RetrievalService:
                     ranks=item.ranks,
                     scores=item.scores,
                     exact_symbol=item.exact_symbol,
+                    rerank_score=item.rerank_score,
                 )
                 for item in outcome.items
             ],

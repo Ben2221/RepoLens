@@ -52,3 +52,16 @@ def test_env_vars_are_read_with_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
     s = make()
     assert s.log_level == "DEBUG"
     assert s.cors_origins == ["https://a.example", "https://b.example"]
+
+
+def test_only_real_embeddings_vote_by_default() -> None:
+    fake = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert fake.vector_weight == 0.0
+    assert fake.model_copy(update={"embedding_provider": "local"}).vector_weight == 1.0
+    assert fake.model_copy(update={"search_vector_weight": 0.5}).vector_weight == 0.5
+
+
+def test_empty_embedding_key_is_no_key() -> None:
+    # What docker compose passes on when the variable is not set.
+    with pytest.raises(ValidationError, match="VOYAGE_API_KEY"):
+        Settings(_env_file=None, embedding_provider="voyage", voyage_api_key="")  # type: ignore[call-arg, arg-type]

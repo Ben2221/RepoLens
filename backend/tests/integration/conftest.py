@@ -72,7 +72,8 @@ def migrated_db() -> str:
 
 @pytest.fixture
 def db_settings(settings: Settings, migrated_db: str) -> Settings:
-    return settings.model_copy(update={"database_url": migrated_db})
+    # The fake embedder has no vote by default; tests of the fusion need three voters.
+    return settings.model_copy(update={"database_url": migrated_db, "search_vector_weight": 1.0})
 
 
 @pytest.fixture

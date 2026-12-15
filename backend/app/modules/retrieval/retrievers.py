@@ -2,7 +2,7 @@
 version, best first, with its own (incomparable) score.
 
 * **vector** -- cosine distance on the per-model partial HNSW index.
-* **fulltext** -- ``code_chunks.tsv @@ query`` ranked by ``ts_rank_cd``.
+* **fulltext** -- ``code_chunks.tsv @@ query``, each word weighted by its rarity (IDF).
 * **symbol** -- trigram similarity of query identifiers to symbol names
   (GIN ``gin_trgm_ops`` index), mapped to the chunk that holds the symbol.
 
@@ -135,13 +135,49 @@ async def vector_search(
 # (repolens_code_text + English stemming), then its lexemes are OR-ed: an AND
 # of every word ("how are passwords hashed") would rarely match one chunk.
 # 'simple' parses the already-stemmed lexemes without stemming them again.
-_TSQUERY_CTE = (
-    "WITH q AS ("
-    " SELECT to_tsquery('simple', coalesce(string_agg(DISTINCT lexeme, ' | '), '')) AS query"
-    " FROM unnest(tsvector_to_array("
-    "   to_tsvector('english'::regconfig, repolens_code_text(:q)))) AS lexeme"
-    ") "
+#
+# Postgres has no corpus statistics: for ts_rank and ts_rank_cd, "request" (in every
+# second chunk of a web framework) counts as much as "multipart". With an OR query that
+# decides the ranking, so each lexeme is scored alone and weighted by its inverse
+# document frequency *within this version and filter* (BM25's formula). ts_rank adds up
+# occurrences with falling weight, which is the saturation BM25 has too. No length
+# normalisation: chunks have a maximum size, and dividing by length favoured tiny ones.
+# Measured effect: docs/TESTING.md and ADR-041.
+_FULLTEXT_SQL = """
+WITH lex AS MATERIALIZED (
+  SELECT to_tsquery('simple', lexeme) AS term
+  FROM unnest(tsvector_to_array(
+    to_tsvector('english'::regconfig, repolens_code_text(:q)))) AS lexeme
+),
+q AS (
+  SELECT to_tsquery('simple', coalesce(string_agg(term::text, ' | '), '')) AS query FROM lex
+),
+matched AS MATERIALIZED (
+  SELECT c.id, c.tsv
+  FROM q, code_chunks c
+  JOIN version_files vf ON vf.file_id = c.file_id
+  JOIN files f ON f.id = c.file_id
+  WHERE c.tsv @@ q.query AND vf.version_id = :version_id {filters}
+),
+total AS (
+  SELECT count(*) AS n
+  FROM code_chunks c
+  JOIN version_files vf ON vf.file_id = c.file_id
+  JOIN files f ON f.id = c.file_id
+  WHERE vf.version_id = :version_id {filters}
+),
+weighted AS (
+  SELECT lex.term,
+         ln(1 + (total.n - d.df + 0.5)::float8 / (d.df + 0.5)::float8) AS idf
+  FROM lex, total,
+       LATERAL (SELECT count(*) AS df FROM matched m WHERE m.tsv @@ lex.term) d
 )
+SELECT m.id AS chunk_id, sum(w.idf * ts_rank(m.tsv, w.term)) AS rank
+FROM matched m JOIN weighted w ON m.tsv @@ w.term
+GROUP BY m.id
+ORDER BY rank DESC, m.id
+LIMIT :limit
+"""
 
 
 async def fulltext_search(
@@ -153,17 +189,7 @@ async def fulltext_search(
     limit: int,
 ) -> list[Hit]:
     params: dict[str, Any] = {"q": query, "version_id": version_id, "limit": limit}
-    # ts_rank_cd normalisation 1: divide by 1 + log(document length), so long
-    # chunks do not win just by repeating a word.
-    sql = (
-        _TSQUERY_CTE + "SELECT c.id AS chunk_id, ts_rank_cd(c.tsv, q.query, 1) AS rank "  # noqa: S608 - no user text
-        "FROM q, code_chunks c "
-        "JOIN version_files vf ON vf.file_id = c.file_id "
-        "JOIN files f ON f.id = c.file_id "
-        "WHERE c.tsv @@ q.query AND vf.version_id = :version_id"
-        f"{_filter_sql(filters, params)} "
-        "ORDER BY rank DESC, c.id LIMIT :limit"
-    )
+    sql = _FULLTEXT_SQL.format(filters=_filter_sql(filters, params))
     rows = (await session.execute(text(sql), params)).all()
     return [Hit(r.chunk_id, float(r.rank)) for r in rows]
 

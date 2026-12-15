@@ -2,7 +2,7 @@
 
 PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 
-## Current state (Phase 9)
+## Current state (Phase 10, no schema change)
 
 | Migration | Content |
 |---|---|
@@ -81,9 +81,9 @@ tsv tsvector GENERATED ALWAYS AS (
 * **English stemming and stopwords** ("hashing passwords" matches `hash_password`). Non-Latin
   letters survive (`[[:alnum:]]`), but get no stemming.
 * The query side calls the same function, then ORs the lexemes (`to_tsquery('simple', 'a | b')`,
-  'simple' so stems are not stemmed twice) and ranks with `ts_rank_cd(tsv, q, 1)` (divided by
-  1 + log(length)). PostgreSQL's ranking has no IDF; BM25 would need an extension that the stock
-  pgvector image does not ship (ADR-027).
+  'simple' so stems are not stemmed twice) and ranks by the sum of `ts_rank(tsv, word)`
+  times the word's inverse document frequency. PostgreSQL has no IDF of its own, so the query counts
+  it from the matching rows of the version (ADR-041).
 
 ### Phase 3 tables
 
@@ -261,7 +261,7 @@ Filtered ANN recall (HNSW filters *after* the index scan): Phase 5 enables pgvec
 (`relaxed_order`, pgvector >= 0.8) and `ef_search = 100`. With many repositories, the remaining
 options are partitioning `chunk_embeddings` by repository or per-tenant partial indexes. Full-text
 has the same shape: the GIN index finds matches in all repositories, then the version join filters
-them, which costs more for common words in a large multi-tenant table (Phase 10 load tests).
+them, which costs more for common words in a large multi-tenant table (measured by `eval.load`).
 
 ## Migration strategy
 

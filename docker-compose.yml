@@ -34,42 +34,53 @@ services:
   # One-shot job: apply migrations before the API starts. Running migrations
   # inside API startup would race when several API replicas boot at once.
   migrate:
-    build: ./backend
+    build: &backend-build
+      context: ./backend
+      args:
+        # "--extra local" for REPOLENS_EMBEDDING_PROVIDER=local or the reranker
+        UV_EXTRAS: ${REPOLENS_UV_EXTRAS:-}
     command: ["alembic", "upgrade", "head"]
     environment: &backend-env
       REPOLENS_ENV: local
       REPOLENS_LOG_JSON: "true"
       REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@db:5432/repolens
       REPOLENS_REDIS_URL: redis://redis:6379/0
+      # The API (questions) and the worker (code) must use the same model.
+      REPOLENS_EMBEDDING_PROVIDER: ${REPOLENS_EMBEDDING_PROVIDER:-fake}
+      REPOLENS_VOYAGE_API_KEY: ${REPOLENS_VOYAGE_API_KEY:-}
+      REPOLENS_OPENAI_API_KEY: ${REPOLENS_OPENAI_API_KEY:-}
     depends_on:
       db: { condition: service_healthy }
 
   api:
-    build: ./backend
+    build: *backend-build
     environment:
       <<: *backend-env
       # Taken from the shell or ./.env; "fake" needs no key.
       REPOLENS_LLM_PROVIDER: ${REPOLENS_LLM_PROVIDER:-fake}
       REPOLENS_ANTHROPIC_API_KEY: ${REPOLENS_ANTHROPIC_API_KEY:-}
+      REPOLENS_SEARCH_RERANKER: ${REPOLENS_SEARCH_RERANKER:-none}
       # Believe X-Forwarded-For from any sender: inside this network that is only "web",
       # which overwrites it. For the same reason the port is open to this machine only.
       FORWARDED_ALLOW_IPS: "*"
     ports: ["127.0.0.1:8000:8000"]
+    volumes: [models:/models]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
   worker:
-    build: ./backend
+    build: *backend-build
     command: ["celery", "-A", "app.worker", "worker", "--loglevel=INFO", "--concurrency=2"]
     environment: *backend-env
+    volumes: [models:/models]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
   # Exactly one beat instance: it schedules the stale-job sweeper and token cleanup.
   beat:
-    build: ./backend
+    build: *backend-build
     command: ["celery", "-A", "app.worker", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
     environment: *backend-env
     depends_on:
@@ -83,3 +94,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  models:

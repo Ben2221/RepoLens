@@ -1,0 +1,73 @@
+name: Load and scale test
+
+# Indexing time, search latency alone and next to 50 copies of the repository owned by
+# someone else, and the API under concurrent clients. Everything shares one CI machine:
+# compare runs with each other, do not plan capacity from them.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "backend/app/modules/retrieval/retrievers.py"
+      - "backend/app/modules/retrieval/searcher.py"
+      - "backend/app/modules/graph/service.py"
+      - "backend/eval/load.py"
+      - ".github/workflows/load.yml"
+
+concurrency:
+  group: load-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    name: Load and scale (FastAPI 0.140.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: repolens
+          POSTGRES_PASSWORD: repolens
+          POSTGRES_DB: repolens_eval
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U repolens -d repolens_eval"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@localhost:5432/repolens_eval
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the benchmark repository
+        uses: actions/checkout@v4
+        with:
+          repository: fastapi/fastapi
+          ref: "0.140.0"
+          path: fastapi-src
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.0"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run alembic upgrade head
+      - name: Run
+        run: >-
+          uv run python -m eval.load --source ../fastapi-src
+          --dataset eval/datasets/fastapi-0.140.0.json
+          --tenants 0,50 --concurrency 1,4,16 --duration 10 --out-dir load-results
+      - name: Publish summary
+        if: always()
+        run: cat load-results/*.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: load-results
+          path: backend/load-results/
+          if-no-files-found: ignore

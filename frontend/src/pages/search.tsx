@@ -81,8 +81,10 @@ export default function SearchPage() {
           <>
             {result.data.retrievers.vector?.status !== "ok" && (
               <Notice kind="info">
-                Search by meaning is unavailable right now. These results match words and names
-                only.
+                {result.data.retrievers.vector?.status === "skipped"
+                  ? "Search by meaning is not set up on this server."
+                  : "Search by meaning is unavailable right now."}{" "}
+                These results match words and names only.
               </Notice>
             )}
             {result.data.items.length === 0 && (

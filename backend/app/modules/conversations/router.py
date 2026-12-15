@@ -19,7 +19,8 @@ from app.modules.conversations.sse import AnswerResponse
 from app.modules.embeddings.providers import EmbeddingProvider
 from app.modules.rag.llm import LLMProvider
 from app.modules.repositories.router import ServiceDep as RepositoryServiceDep
-from app.modules.retrieval.router import get_query_embedder
+from app.modules.retrieval.rerank import Reranker
+from app.modules.retrieval.router import get_query_embedder, get_reranker
 from app.shared.pagination import DEFAULT_LIMIT, CursorParam, LimitParam, Page, parse_cursor
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -129,6 +130,7 @@ async def ask(
     settings: SettingsDep,
     service: ServiceDep,
     embedder: Annotated[EmbeddingProvider | None, Depends(get_query_embedder)],
+    reranker: Annotated[Reranker | None, Depends(get_reranker)],
     llm: Annotated[LLMProvider, Depends(get_llm)],
 ) -> AnswerResponse:
     """Ask a question. The answer streams back with ``[C<n>]`` markers that
@@ -138,5 +140,7 @@ async def ask(
         f"ask:user:{user.id}", limit=settings.rl_ask_per_user, window_s=60
     )
     return AnswerResponse(
-        await service.ask(user, conversation_id, body.content, embedder=embedder, llm=llm)
+        await service.ask(
+            user, conversation_id, body.content, embedder=embedder, reranker=reranker, llm=llm
+        )
     )

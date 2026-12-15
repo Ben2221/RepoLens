@@ -13,8 +13,8 @@ Each phase ends with: tests passing, docs updated, summary, and approval before 
 | 6 | RAG Q&A | Prompt registry, context packing, validated citations, streaming, conversations | Yes | **Done**; verified in CI. Claude tested against mocked HTTP only: answer quality not measured yet (Phase 10). |
 | 7 | Frontend MVP | Auth, dashboard, explorer, search, chat with citations, Playwright | Yes | **Done**; verified in CI, including a browser test of the whole Docker stack. Connecting a real GitHub repository from the browser has no automated test. |
 | 8 | Incremental indexing | Sync, hash diff, reuse, GC, concurrency tests | Yes | **Done**; verified in CI |
-| 9 | Graph | Resolution, `resolved_edges`, recursive CTE traversal, impact, explorer UI | Post-MVP | Written; integration tests waiting for CI. Adding graph neighbours to the context of answers moved to Phase 10, where its effect can be measured. |
-| 10 | Eval v2 + performance | Reranking, graph expansion of the context, faithfulness, load tests, documented results | Post-MVP | |
+| 9 | Graph | Resolution, `resolved_edges`, recursive CTE traversal, impact, explorer UI | Post-MVP | **Done**; verified in CI. Adding graph neighbours to the context of answers moved to Phase 10, where its effect can be measured. |
+| 10 | Eval v2 + performance | Reranking, graph expansion of the context, faithfulness, load tests, documented results | Post-MVP | Written; benchmark, load and integration runs waiting for CI. Open: defaults that depend on those runs, and answer quality (needs a Claude API key). |
 | 11 | Hardening + deploy | Private repos (GitHub App), token encryption, RLS, deployment, screenshots | Post-MVP | |
 
 Later ideas: webhooks for auto-sync, shared public-repo cache, more languages, code-quality

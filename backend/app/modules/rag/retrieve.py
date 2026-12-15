@@ -1,4 +1,5 @@
-"""Question -> labelled sources: search, complete split functions, pack."""
+"""Question -> labelled sources: search, complete split functions, add callers and
+callees, pack."""
 
 from __future__ import annotations
 
@@ -14,9 +15,14 @@ from app.core.config import Settings
 from app.modules.chunking.models import CodeChunk
 from app.modules.embeddings.providers import EmbeddingProvider
 from app.modules.rag.context import Candidate, Source, pack_sources
+from app.modules.rag.neighbors import graph_neighbors
 from app.modules.repositories.models import File
 from app.modules.retrieval.query import analyze_query
+from app.modules.retrieval.rerank import Reranker
 from app.modules.retrieval.searcher import HybridSearcher, SearchItem
+
+# answer_graph = "early": neighbours go behind this many search results.
+EARLY_POSITION = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,12 +48,22 @@ async def retrieve_context(
     *,
     version_id: uuid.UUID,
     query: str,
+    reranker: Reranker | None = None,
 ) -> RetrievedContext:
-    outcome = await HybridSearcher(session, embedder, settings).search(
+    outcome = await HybridSearcher(session, embedder, settings, reranker).search(
         version_id, query, limit=settings.answer_search_limit
     )
     candidates = [_candidate(item.chunk, item.path) for item in outcome.items]
     candidates += await _other_windows(session, outcome.items)
+    neighbor_ids: set[int] = set()
+    if settings.answer_graph != "off":
+        rows = await graph_neighbors(
+            session, version_id, outcome.items, limit=settings.answer_graph_neighbors
+        )
+        neighbors = [_candidate(chunk, path) for chunk, path in rows]
+        neighbor_ids = {c.chunk_id for c in neighbors}
+        at = EARLY_POSITION if settings.answer_graph == "early" else len(candidates)
+        candidates[at:at] = neighbors
     sources = pack_sources(candidates, max_tokens=settings.answer_context_tokens)
     return RetrievedContext(
         sources,
@@ -64,6 +80,7 @@ async def retrieve_context(
                     "path": s.path,
                     "start_line": s.start_line,
                     "end_line": s.end_line,
+                    "via": "graph" if s.chunk_id in neighbor_ids else "search",
                 }
                 for s in sources
             ],

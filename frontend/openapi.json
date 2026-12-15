@@ -1572,6 +1572,18 @@
             "title": "Ranks",
             "type": "object"
           },
+          "rerank_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cross-encoder score, if a reranker is configured",
+            "title": "Rerank Score"
+          },
           "score": {
             "description": "RRF score (comparable within one response only)",
             "title": "Score",
@@ -1709,6 +1721,17 @@
           "query": {
             "title": "Query",
             "type": "string"
+          },
+          "reranker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetrieverOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: no reranker configured, or mode is not hybrid"
           },
           "retrievers": {
             "additionalProperties": {

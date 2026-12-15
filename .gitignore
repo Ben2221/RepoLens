@@ -34,3 +34,4 @@ Thumbs.db
 
 # Benchmark output
 backend/eval-results/
+backend/load-results/

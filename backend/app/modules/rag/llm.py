@@ -166,9 +166,7 @@ def _billed_tokens(usage: Any) -> tuple[int, int]:
     return total_in, total_out
 
 
-def create_llm(settings: Settings) -> LLMProvider:
-    if settings.llm_provider == "fake":
-        return FakeLLM()
+def create_anthropic_client(settings: Settings) -> anthropic.AsyncAnthropic:
     key = settings.anthropic_api_key
     client = anthropic.AsyncAnthropic(
         # None: the SDK looks up its own credentials (`ant auth login` profile
@@ -182,8 +180,14 @@ def create_llm(settings: Settings) -> LLMProvider:
             "REPOLENS_LLM_PROVIDER=anthropic needs credentials: run `ant auth login` "
             "or set REPOLENS_ANTHROPIC_API_KEY"
         )
+    return client
+
+
+def create_llm(settings: Settings) -> LLMProvider:
+    if settings.llm_provider == "fake":
+        return FakeLLM()
     return AnthropicLLM(
-        client,
+        create_anthropic_client(settings),
         model=settings.llm_model,
         effort=settings.llm_effort,
         refusal_fallback=settings.llm_refusal_fallback,

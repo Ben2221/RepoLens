@@ -92,13 +92,16 @@ class Settings(BaseSettings):
 
     # --- Embeddings ------------------------------------------------------------------
     # "fake" needs no key (deterministic hashing; for development and tests).
-    embedding_provider: Literal["fake", "openai", "voyage"] = "fake"
+    # "local" needs no key either: an ONNX model on the CPU (`uv sync --extra local`).
+    embedding_provider: Literal["fake", "local", "openai", "voyage"] = "fake"
     embedding_model: str | None = None  # default per provider (see embeddings/providers.py)
     embedding_dimensions: int | None = Field(default=None, ge=8, le=2000)  # HNSW limit: 2000
     openai_api_key: SecretStr | None = None
     openai_base_url: str = "https://api.openai.com/v1"
     voyage_api_key: SecretStr | None = None
     voyage_base_url: str = "https://api.voyageai.com/v1"
+    # Where downloaded models are kept (local embeddings and reranker). None: temp folder.
+    local_models_dir: str | None = None
     embedding_timeout_s: float = Field(default=60.0, gt=0)
     embedding_batch_size: int = Field(default=64, ge=1, le=1000)
     embedding_batch_max_tokens: int = Field(default=50_000, ge=1_000)
@@ -108,8 +111,15 @@ class Settings(BaseSettings):
     # --- Search (hybrid retrieval) ----------------------------------------------------
     search_candidates: int = Field(default=50, ge=10, le=500)  # per retriever, before fusion
     search_rrf_k: int = Field(default=60, ge=1, le=1000)
+    # Vote of vector search in hybrid mode (words and names: 1). None: 1 for a real model, 0
+    # for "fake", whose vectors only repeat the words and made results worse (ADR-042).
+    search_vector_weight: float | None = Field(default=None, ge=0, le=10)
     search_hnsw_ef_search: int = Field(default=100, ge=10, le=1000)
     search_trgm_threshold: float = Field(default=0.3, gt=0, le=1)
+    # Cross-encoder over the best candidates; off by default: slow, and no clear gain (TESTING.md).
+    search_reranker: Literal["none", "local"] = "none"
+    search_reranker_model: str = "jinaai/jina-reranker-v1-turbo-en"
+    search_rerank_depth: int = Field(default=20, ge=2, le=100)
     rl_search_per_user: int = 60  # per minute; each search may call the embedding API
 
     # --- Question answering ----------------------------------------------------------
@@ -126,6 +136,10 @@ class Settings(BaseSettings):
     answer_heartbeat_s: float = Field(default=15.0, gt=0)
     answer_context_tokens: int = Field(default=8_000, ge=500, le=100_000)  # estimated
     answer_search_limit: int = Field(default=12, ge=1, le=50)
+    # Callers and callees of the found code. "spare": only in the space that search
+    # results leave free; "early": before the lower-ranked results; "off".
+    answer_graph: Literal["off", "spare", "early"] = "spare"
+    answer_graph_neighbors: int = Field(default=6, ge=1, le=20)
     answer_history_turns: int = Field(default=4, ge=0, le=20)
     answer_history_tokens: int = Field(default=4_000, ge=100, le=100_000)  # estimated
     rl_ask_per_user: int = 20  # per minute
@@ -143,6 +157,12 @@ class Settings(BaseSettings):
     celery_always_eager: bool = False  # tests only: run tasks inline
 
     @property
+    def vector_weight(self) -> float:
+        if self.search_vector_weight is not None:
+            return self.search_vector_weight
+        return 0.0 if self.embedding_provider == "fake" else 1.0
+
+    @property
     def cookie_secure(self) -> bool:
         """Secure cookies everywhere except plain-http local development/tests."""
         return self.env == "production"
@@ -157,9 +177,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _require_embedding_key(self) -> Settings:
-        if self.embedding_provider == "openai" and self.openai_api_key is None:
+        if self.embedding_provider == "openai" and not self.openai_api_key:
             raise ValueError("REPOLENS_OPENAI_API_KEY is required for the openai provider")
-        if self.embedding_provider == "voyage" and self.voyage_api_key is None:
+        if self.embedding_provider == "voyage" and not self.voyage_api_key:
             raise ValueError("REPOLENS_VOYAGE_API_KEY is required for the voyage provider")
         return self
 

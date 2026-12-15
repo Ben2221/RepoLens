@@ -10,6 +10,7 @@ from app.infra.rate_limit import get_rate_limiter
 from app.modules.auth.dependencies import CurrentUser, SessionDep, SettingsDep
 from app.modules.embeddings.providers import EmbeddingProvider
 from app.modules.repositories.router import ServiceDep as RepositoryServiceDep
+from app.modules.retrieval.rerank import Reranker
 from app.modules.retrieval.schemas import SearchRequest, SearchResponse
 from app.modules.retrieval.service import RetrievalService
 
@@ -23,13 +24,20 @@ def get_query_embedder(request: Request) -> EmbeddingProvider | None:
     return embedder
 
 
+def get_reranker(request: Request) -> Reranker | None:
+    """Process-wide cross-encoder (None unless configured)."""
+    reranker: Reranker | None = getattr(request.app.state, "reranker", None)
+    return reranker
+
+
 def get_retrieval_service(
     session: SessionDep,
     settings: SettingsDep,
     repositories: RepositoryServiceDep,
     embedder: Annotated[EmbeddingProvider | None, Depends(get_query_embedder)],
+    reranker: Annotated[Reranker | None, Depends(get_reranker)],
 ) -> RetrievalService:
-    return RetrievalService(session, repositories, embedder, settings)
+    return RetrievalService(session, repositories, embedder, settings, reranker)
 
 
 @router.post(

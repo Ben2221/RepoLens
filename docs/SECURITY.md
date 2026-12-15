@@ -126,6 +126,20 @@ Accepted trade-offs (revisit later):
 | Access to another user's code through symbol ids (they are sequential) | Every id is looked up inside a version of a repository the user owns; tested 404 for other users | `GraphService` |
 | Wildcards in the folder path | `startswith(..., autoescape=True)` | `GraphService.modules` |
 
+## Implemented (Phase 10: local models, evaluation)
+
+| Threat | Control | Where |
+|---|---|---|
+| Private code sent to a third party | Local embeddings and reranking keep it on the server; only the model files are downloaded, from Hugging Face | `core/local_models.py` |
+| A reranker used to exhaust the CPU | Off by default; at most 100 candidates, one query at a time, search rate limit per user | `rerank.py`, settings |
+| Graph context reaching another tenant's code | Links are read for the conversation's own version only | `rag/neighbors.py` |
+| Cost and code leaving through the answer evaluation | Workflow starts by hand only; needs its own secret; the corpus is a public repository | `answers.yml` |
+| An answer that manipulates the judge | It is passed as data in an element it cannot close; the verdict has a fixed JSON schema. Not a guarantee | `eval/answers.py` |
+| Load test run on real data | Refuses `env=production` | `eval/load.py` |
+
+Model files are not pinned to a revision: whoever controls the model repository could replace them. Pin or
+mirror them before using local models in production.
+
 ## Planned
 
 | Threat | Mitigation | Phase |

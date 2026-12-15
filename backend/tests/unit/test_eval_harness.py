@@ -22,7 +22,15 @@ from eval.metrics import (
     precision_at_k,
     recall_at_k,
 )
-from eval.run import QueryRun, Report, ResolvedTarget, relevant_to, render_markdown, to_json
+from eval.run import (
+    ContextRun,
+    QueryRun,
+    Report,
+    ResolvedTarget,
+    relevant_to,
+    render_markdown,
+    to_json,
+)
 from eval.source import LocalSource
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -130,17 +138,21 @@ def _item(path: str, start: int, end: int, symbol_id: int | None, kind: str = "f
     return SimpleNamespace(path=path, chunk=chunk)
 
 
+def _relevant(item: Any, targets: list[ResolvedTarget]) -> frozenset[int]:
+    return relevant_to(item.path, item.chunk, targets)
+
+
 def test_relevance_rule() -> None:
     targets = [
         ResolvedTarget("a.py", frozenset({7}), ((10, 40),)),  # a class, lines 10-40
         ResolvedTarget("b.py", frozenset(), ()),  # any chunk of b.py
     ]
-    assert relevant_to(_item("a.py", 12, 20, None), targets) == {0}  # method inside the class
-    assert relevant_to(_item("a.py", 10, 40, 7, "class_summary"), targets) == {0}  # built for it
-    assert relevant_to(_item("a.py", 10, 40, None, "class_summary"), targets) == set()
-    assert relevant_to(_item("a.py", 41, 50, None), targets) == set()  # after the class
-    assert relevant_to(_item("b.py", 1, 2, None), targets) == {1}
-    assert relevant_to(_item("c.py", 10, 20, 7), targets) == set()  # wrong file
+    assert _relevant(_item("a.py", 12, 20, None), targets) == {0}  # method inside the class
+    assert _relevant(_item("a.py", 10, 40, 7, "class_summary"), targets) == {0}  # built for it
+    assert _relevant(_item("a.py", 10, 40, None, "class_summary"), targets) == set()
+    assert _relevant(_item("a.py", 41, 50, None), targets) == set()  # after the class
+    assert _relevant(_item("b.py", 1, 2, None), targets) == {1}
+    assert _relevant(_item("c.py", 10, 20, 7), targets) == set()  # wrong file
 
 
 def test_report_rendering() -> None:
@@ -159,7 +171,13 @@ def test_report_rendering() -> None:
             "q2": QueryRun([N, N], 5.0, ["c:1-2", "d:1-2"]),
         }
     }
+    report.contexts = {
+        "off": {"q1": ContextRun(A, 100, 2), "q2": ContextRun(N, 300, 4)},
+        "spare": {"q1": ContextRun(A, 200, 3), "q2": ContextRun(A, 400, 5)},
+    }
     md = render_markdown(report)
+    assert "| off | 0.500 | 0.50 | 200 | 3.0 |" in md
+    assert "| spare | 1.000 | 1.00 | 300 | 4.0 |" in md
     assert "| hybrid | 0.50 | 0.50 | 0.50 | 0.50 | 0.10 | 0.500 |" in md
     assert "| q1 | x | 1 |" in md and "| q2 | y | - |" in md
     data = to_json(report)

@@ -30,6 +30,7 @@ from app.modules.jobs.queue import CeleryJobQueue
 from app.modules.parsing.router import router as symbols_router
 from app.modules.rag.llm import create_llm
 from app.modules.repositories.router import router as repositories_router
+from app.modules.retrieval.rerank import create_reranker
 from app.modules.retrieval.router import router as search_router
 
 log = get_logger(__name__)
@@ -57,6 +58,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Query embeddings use the same model as indexing (vectors must share a space).
         query_embedder = create_provider(settings)
         app.state.query_embedder = query_embedder
+        # Loads the model now, if one is configured: not during the first search.
+        app.state.reranker = create_reranker(settings)
         llm = create_llm(settings)
         app.state.llm = llm
         log.info(

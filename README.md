@@ -4,11 +4,8 @@ AI-powered repository intelligence: connect a GitHub repository and ask question
 architecture, data flow and dependencies. Every answer is grounded in the actual code, with file
 paths and line references.
 
-> **Status:** Phases 0-8 (the MVP) done and verified in CI. Phase 9 (code graph) is written; its
-> database tests are waiting for CI.
-> Answer quality with a real model has not been measured yet.
-> See [docs/ROADMAP.md](docs/ROADMAP.md).
-> Features listed below are *planned* unless marked done; nothing is claimed to work until it is tested.
+> **Status:** Phases 0-9 (the MVP and the code graph) done and verified in CI. Phase 10 (evaluation
+> v2 and performance) is written; its benchmark, load and database test runs are waiting for CI.
 
 ## Features
 
@@ -23,7 +20,8 @@ paths and line references.
 | Source-grounded Q&A: streamed answers, server-validated citations, saved conversations; offline fake model by default, Claude API optional | Done (Phase 6) |
 | Web app: sign-in, repositories, file explorer, search, streamed chat whose citations open the marked lines | Done (Phase 7) |
 | Incremental re-indexing: only changed files are parsed and embedded, change report, garbage collection of old versions | Done (Phase 8) |
-| Code graph: who calls, uses or extends a symbol, what a change can affect, imports between folders | Written (Phase 9), CI pending |
+| Code graph: who calls, uses or extends a symbol, what a change can affect, imports between folders | Done (Phase 9) |
+| Better ranking (rare words count more), local embeddings without an API key, optional reranker, callers and callees as context for answers; benchmarks for search, answers and load | Written (Phase 10), CI pending |
 
 ## Technology stack
 
@@ -68,6 +66,10 @@ npm run dev                            # http://localhost:5173
 
 Or the whole stack, including the worker that indexes repositories:
 `docker compose up --build`, then open http://localhost:8080.
+
+Without an API key, search matches words and names. To add search by meaning, still without a key,
+set `REPOLENS_EMBEDDING_PROVIDER=local` and `REPOLENS_UV_EXTRAS=--extra local` in `.env` before
+building: a small open model then runs on your CPU.
 
 **No Docker?** The web app also runs against a small mock API with canned answers: run
 `node e2e/mock-api.ts` and `npm run dev` in `frontend/` (two terminals), and sign in with

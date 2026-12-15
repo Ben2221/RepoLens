@@ -1,0 +1,79 @@
+name: Answer quality
+
+# Asks Claude 20 questions about FastAPI and lets a second call check every statement.
+# COSTS MONEY, so it only starts by hand and needs the repository secret ANTHROPIC_API_KEY.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Only the first N questions (20 = all; the last 6 have no answer in the code)"
+        default: "20"
+
+permissions:
+  contents: read
+
+jobs:
+  answers:
+    name: Answer quality (FastAPI 0.140.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: repolens
+          POSTGRES_PASSWORD: repolens
+          POSTGRES_DB: repolens_eval
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U repolens -d repolens_eval"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@localhost:5432/repolens_eval
+      REPOLENS_EMBEDDING_PROVIDER: local
+      REPOLENS_LLM_PROVIDER: anthropic
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the benchmark repository
+        uses: actions/checkout@v4
+        with:
+          repository: fastapi/fastapi
+          ref: "0.140.0"
+          path: fastapi-src
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.0"
+          enable-cache: true
+      - run: uv sync --frozen --extra local
+      - name: Cache the local models
+        uses: actions/cache@v4
+        with:
+          path: ~/models
+          key: local-models-bge-small-jina-turbo-v1
+      - run: uv run alembic upgrade head
+      - name: Run
+        env:
+          REPOLENS_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          if [ -z "$REPOLENS_ANTHROPIC_API_KEY" ]; then
+            echo "Add the repository secret ANTHROPIC_API_KEY first." >&2
+            exit 1
+          fi
+          export REPOLENS_LOCAL_MODELS_DIR="$HOME/models"
+          uv run python -m eval.answers --source ../fastapi-src \
+            --dataset eval/datasets/fastapi-0.140.0-answers.json \
+            --limit "$LIMIT" --out-dir eval-results
+      - name: Publish summary
+        if: always()
+        run: cat eval-results/*.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: answer-results
+          path: backend/eval-results/
+          if-no-files-found: ignore

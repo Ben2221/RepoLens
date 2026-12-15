@@ -1,9 +1,11 @@
-"""Embedding providers: one small protocol, three implementations.
+"""Embedding providers: one small protocol, four implementations.
 
 * ``FakeEmbeddings`` -- deterministic feature hashing of code-aware tokens.
   No network, no key, stable across processes. Texts sharing identifiers get
   similar vectors, so retrieval tests behave sensibly offline. It is a lexical
   baseline, not a semantic model.
+* ``LocalEmbeddings`` -- a small open model on the CPU (ONNX). No key, and no code leaves
+  the machine; indexing is much slower than through an API.
 * ``OpenAIEmbeddings`` -- ``text-embedding-3-small`` (default 1536 dims).
 * ``VoyageEmbeddings`` -- ``voyage-code-3`` (default 1024 dims), trained for
   code retrieval; distinguishes ``document`` from ``query`` inputs.
@@ -27,6 +29,7 @@ from typing import Any, Literal, Protocol
 import httpx
 
 from app.core.config import Settings
+from app.core.local_models import LocalModelsNotInstalled, load_text_embedding
 from app.modules.ingestion.errors import IngestionError
 
 InputType = Literal["document", "query"]
@@ -94,6 +97,47 @@ class FakeEmbeddings:
             vec[0] = 1.0  # empty/symbol-only text: a valid unit vector
             return vec
         return [v / norm for v in vec]
+
+    def close(self) -> None:
+        pass
+
+
+# --- Local ------------------------------------------------------------------------
+
+
+class LocalEmbeddings:
+    def __init__(self, spec: ModelSpec, cache_dir: str | None) -> None:
+        self.spec = spec
+        try:
+            self._model = load_text_embedding(spec.name, cache_dir)
+        except LocalModelsNotInstalled as exc:
+            raise EmbeddingProviderError(str(exc)) from exc
+        except ValueError as exc:  # fastembed does not know the model
+            raise EmbeddingProviderError(f"Unknown local model {spec.name}") from exc
+        except Exception as exc:  # download failed; a later attempt may work
+            raise EmbeddingProviderUnavailable(
+                f"Local model {spec.name} could not be loaded: {type(exc).__name__}"
+            ) from exc
+
+    def embed(self, texts: list[str], input_type: InputType = "document") -> list[list[float]]:
+        if not texts:
+            return []
+        # A batch is padded to its longest text, so similar lengths go together.
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+        ordered = [texts[i] for i in order]
+        # Some models expect an instruction before a query; query_embed adds it.
+        run = self._model.query_embed if input_type == "query" else self._model.embed
+        vectors: list[list[float]] = [[]] * len(texts)
+        for i, raw in zip(order, run(ordered, batch_size=16), strict=True):
+            vector = [float(x) for x in raw]
+            if len(vector) != self.spec.dimensions:
+                raise EmbeddingProviderError(
+                    f"{self.spec.name} returns {len(vector)} dimensions, "
+                    f"REPOLENS_EMBEDDING_DIMENSIONS says {self.spec.dimensions}"
+                )
+            norm = math.sqrt(sum(x * x for x in vector)) or 1.0
+            vectors[i] = [x / norm for x in vector]
+        return vectors
 
     def close(self) -> None:
         pass
@@ -216,6 +260,7 @@ class VoyageEmbeddings(_HttpEmbeddings):
 
 DEFAULTS: dict[str, tuple[str, int]] = {
     "fake": ("hash-v1", 256),
+    "local": ("BAAI/bge-small-en-v1.5", 384),
     "openai": ("text-embedding-3-small", 1536),
     "voyage": ("voyage-code-3", 1024),
 }
@@ -236,6 +281,8 @@ def create_provider(
     spec = model_spec(settings)
     if spec.provider == "fake":
         return FakeEmbeddings(spec.dimensions, spec.name)
+    if spec.provider == "local":
+        return LocalEmbeddings(spec, settings.local_models_dir)
     key = settings.openai_api_key if spec.provider == "openai" else settings.voyage_api_key
     if key is None:  # Settings validation already rejects this configuration
         raise EmbeddingProviderError(f"No API key configured for {spec.provider}")

@@ -11,8 +11,8 @@
 | Frontend unit | Vitest, Testing Library (jsdom) | Locally and CI |
 | Browser, mocked | Playwright: the built app against `frontend/e2e/mock-api.ts` | Locally and CI |
 | Browser, full stack | Playwright against the running `docker-compose.yml` stack | CI |
-| Performance | Locust/k6 + ingestion timing harness | Phase 10 |
-| AI evaluation | `backend/eval/`: P@K, R@K, MRR, citation correctness, faithfulness | From Phase 5 |
+| Performance | `backend/eval/load.py`: indexing time, search latency and vector recall by database size, API under concurrent clients | CI (`load.yml`) |
+| AI evaluation | `backend/eval/`: ranking (`run.py`), answer context, faithfulness and citation correctness (`answers.py`) | CI (`eval.yml`); `answers.yml` by hand, it costs money |
 
 Integration tests are **skipped with a visible reason** (in the `-ra` summary) when
 `REPOLENS_TEST_DATABASE_URL` is not set. CI always sets it, so they always run there.
@@ -40,6 +40,8 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | `tests/unit/test_parsing_base.py` | Timeout -> `failed`, symbol/reference caps -> `partial`, 3000-level nesting without recursion error, non-ASCII byte offsets, empty file, doc comment adjacency, registry mapping, adapter crash isolated per file, helpers, LIKE escaping |
 | `tests/integration/test_parsing.py` | Symbols/references stored with real parent FKs, file statuses and version stats; **only changed files re-parsed on a new commit**; adapter version bump re-parses on the same commit (rows replaced, not duplicated); crashing adapter fails one file only; outline/search API (ranking, kind filter, literal `_`/`%`, validation); **tenant isolation** |
 | `tests/unit/test_parsing_names.py` | Uses, names hidden by parameters, JSX, receiver types in Python, Java and C++, annotations incl. 5,000 nested brackets |
+| `tests/unit/test_local_models.py` | Order, normalisation and dimension check of local embeddings, which load failures are worth a retry, message without the extra, reranker (models replaced, nothing is downloaded) |
+| `tests/unit/test_eval_answers_load.py` | Scores computed from a verdict, no score without a judge, judge request and unusable verdicts against mocked HTTP, closed-loop client, order of callers and callees |
 | `tests/unit/test_graph_resolver.py` | Small multi-file projects in Python, TS, CommonJS, Java and C++: import forms, re-exports, inheritance, `self`/`super`, stated variable types, when a guess is allowed, cycles, edge limit |
 | `tests/integration/test_graph.py` | Edges stored with statistics; **an unchanged file's call follows a change elsewhere**; graph kept, rebuilt and invalidated at the right times; callers, impact with cycle and depth, folder graph, 409 before the graph exists, **tenant isolation** |
 | `tests/unit/test_chunker.py` | Whole-symbol chunks, module gaps, leading comments (not C preprocessor lines), headers, folded class summaries, balanced overlapping windows with full coverage, budget never exceeded (3 budgets), giant single line, namespaces/declarations, Markdown headings and fences, text fallback, empty files, chunk cap, hash determinism, estimator basics |
@@ -60,14 +62,17 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 
 | Check | Status (2026-12-15) |
 |---|---|
-| Unit tests | 350 passed (Windows, Python 3.12) |
+| Unit tests | 366 passed (Windows, Python 3.12) |
 | ruff, ruff format, mypy --strict (`app` + `eval`) | Pass |
 | Migration SQL vs model DDL (0002-0006) | 0002-0005 compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK. 0006: generated-column expression and GIN index compared against the compiled model DDL; `alembic check` runs in CI |
 | Phase 5 against Postgres | All 68 integration tests green in CI (run 49477092524, commit `eb2395d`) |
 | Phase 8, local | 319 backend unit tests, ruff, mypy; 24 frontend unit and 16 mocked browser tests |
 | Phase 8, CI | All four jobs green (run 49491019080): 319 unit, 95 integration, 16 mocked browser tests, 2 against the running stack |
 | Phase 9, local | 350 backend unit tests, ruff, mypy; 29 frontend unit and 18 mocked browser tests. The queries were only compiled, not run |
-| Phase 9, CI | Run 49498369560: unit, mocked browser and full-stack jobs green; 106 of 107 integration tests passed. `test_folder_graph` failed on a bug in its own test helper (fixed, waiting for the next run), so the model/migration drift check did not run |
+| Phase 9, CI | All four jobs green (run 49501108214): 350 unit, 107 integration, 18 mocked browser tests, 2 against the running stack; no model/migration drift. The run before it failed on a bug in a test helper |
+| Phase 10, local | 366 backend unit tests, ruff, mypy; 29 frontend unit and 18 mocked browser tests. The local embedding model and the reranker were run once for real. New SQL was only parsed with Postgres's grammar, not run |
+| Phase 10, CI | **Not yet run**: 7 new integration tests, the benchmark with the new ranking, the load test |
+| Answer quality | **Not measured**: `answers.yml` needs an Anthropic API key |
 | Phase 7, local | Backend: 319 unit tests, ruff, mypy. Frontend: 23 unit tests, 15 mocked browser tests (Chrome), types, lint, build. All mocked browser tests that existed then (14) also passed once under the production Content-Security-Policy |
 | Phase 7, CI | All four jobs green (run 49488640067): 319 unit, 83 integration, 15 mocked browser tests, both Docker images, 2 browser tests against the running stack |
 | Phase 6 | 318 unit and 83 integration tests green in CI (run 49481823275, commit `7ac089b`); no model/migration drift |
@@ -86,8 +91,8 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
   Starlette's streaming code paths, and the Claude provider against mocked HTTP.
 * **Integration (CI only):** ask, stream, store and reload; concurrent questions; deletion during an
   answer; orphaned answers; token budget; tenant isolation. The model is scripted.
-* **Not covered:** no live Claude call has been made, and **answer quality has not been measured**. That
-  needs a real model and a faithfulness evaluation (Phase 10).
+* **Not covered:** no live Claude call has been made, and **answer quality has not been measured**. The
+  evaluation exists (see "Answer quality"), but needs an API key.
 
 ## Web app (Phase 7)
 
@@ -226,6 +231,70 @@ fulltext 0.917 / 0.350 / 0.319; symbol 1.000 / 0.000 / 0.917; vector 0.583 / 0.1
 * This limits answers too: the model can only explain code that search found. The main suspect is the
   fake embedder, which matches words and not meaning; measuring with a real embedding model
   comes before further ranking changes.
+
+## Ranking changes of Phase 10 (offline experiments)
+
+The laptop has no Postgres, so ranking was studied with a Python copy of the Postgres formulas. It
+reproduces the CI numbers of the old ranking (full-text MRR@10 0.543 in both; hybrid 0.748 against
+0.756), so its comparisons are meaningful. **These are not CI results; the benchmark run with the new
+code is still to come.** The held-out queries were not looked at.
+
+Two query sets: the 36 main queries, and a **development set** of 400 queries made automatically: the first
+sentence of a function's docstring must find the function, with all docstrings removed from the code
+(6,408 chunks of httpx, httpcore, starlette, celery, anyio and structlog). It is larger and nobody chose the
+questions, but docstrings share more words with the code than real questions do.
+
+| MRR@10 | main set | development set |
+|---|---|---|
+| Full-text, `ts_rank_cd` with length normalisation (before) | 0.543 | 0.187 |
+| Full-text, same with IDF | 0.558 | 0.258 |
+| **Full-text, `ts_rank` per word with IDF, no length normalisation (now)** | **0.838** | **0.446** |
+| Full-text, BM25 | 0.693 | 0.399 |
+| Hybrid before, fake embeddings | 0.748 | 0.260 |
+| Hybrid now, fake embeddings voting | 0.777 | 0.332 |
+| **Hybrid now, without fake embeddings (new default)** | **0.880** | **0.435** |
+| Vector alone, `bge-small-en-v1.5` | 0.692 | 0.548 |
+| Hybrid now, with `bge-small-en-v1.5` | 0.823 | 0.512 |
+
+* **The weak spot was full-text, not the missing model.** Postgres does not know how rare a word is, so
+  "request" counted as much as "multipart" (ADR-041).
+* **The fake embeddings did harm** in hybrid search: they repeat the words, with noise (ADR-042).
+* **A real model is not a clear win for these two sets:** hybrid with it is better on the development set
+  and worse on the main set than without. Weights that help one set hurt the other, so fusion keeps equal
+  weights. Vector search alone even beat hybrid on the development set.
+* **Reranking did not convince** (ADR-043). First 100 development queries, best 20 candidates: hybrid 0.542,
+  with `ms-marco-MiniLM-L-6-v2` 0.478, with `jina-reranker-v1-turbo-en` 0.527, though hit@10 rose from 0.73 to
+  0.76 and 0.83. On the main set MiniLM raised MRR from 0.848 to 0.884 (measured with a BM25 stand-in for
+  full-text). It took 1.1 to 1.4 s per query on the laptop.
+* The formula was chosen on these sets, so the gain on them is optimistic. The held-out run decides.
+
+## Answer context (Phase 10)
+
+`eval.run` also reports how often the packed sources of an answer contain the target definitions, for
+`REPOLENS_ANSWER_GRAPH` = `off`, `spare` and `early`. `fastapi-0.140.0-relations.json` has 18 questions such as
+"who calls ensure_multipart_is_installed", whose targets are the other end of the link. They were written
+to measure this feature, so they favour it; the other two sets show what it costs elsewhere. No results yet.
+
+## Answer quality (Phase 10)
+
+`eval.answers` asks 20 questions through the production answer path. Six of them ask for things FastAPI does not
+have. A second model call splits each answer into statements and names the sources that support each one;
+faithfulness, citation correctness, uncited statements and correct refusals are computed from that list.
+
+* **Not run yet:** it needs an API key and costs money (two calls per question with up to 8,000 tokens of code
+  each). Workflow `answers.yml`, by hand, after adding the repository secret `ANTHROPIC_API_KEY`.
+* **Limits:** by default the judge is the model that wrote the answers, which may be lenient with itself
+  (`--judge-model`), and 20 questions are few. The JSON report lists every statement for checking by hand.
+
+## Load and scale (Phase 10)
+
+`eval.load` measures the first index and a sync after a one-file change; the latency of each retriever and the
+recall of the approximate vector index, alone and next to 50 copies of the repository owned by somebody else;
+and the API with 1, 4 and 16 clients that each wait for their answer before asking again.
+
+* Copies are the hard case for an index that filters by tenant afterwards: every copy matches equally well.
+* Client, API and database share one CI machine, and there is one API process. The numbers compare sizes and
+  versions with each other; they are no capacity plan. No results yet.
 
 ## Running
 

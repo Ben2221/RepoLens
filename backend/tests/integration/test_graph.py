@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.modules.graph.models import ResolvedEdge
@@ -17,7 +18,10 @@ from app.modules.graph.resolver import RESOLVER_VERSION
 from app.modules.ingestion.pipeline import IngestionDeps, run_ingestion_job
 from app.modules.parsing.models import CodeSymbol
 from app.modules.parsing.registry import AdapterRegistry
+from app.modules.rag.neighbors import graph_neighbors
+from app.modules.rag.retrieve import retrieve_context
 from app.modules.repositories.models import Repository, RepositoryVersion
+from app.modules.retrieval.searcher import HybridSearcher
 from tests.fakes import FakeGitHub, RecordingQueue
 from tests.helpers import make_tarball
 from tests.integration.conftest import auth_headers
@@ -346,3 +350,50 @@ async def test_a_version_from_before_the_graph_says_so(project: Project) -> None
     assert (await project.get("modules", 409))["code"] == "graph_not_ready"
     await project.sync()  # the advice in the error message works
     assert (await project.get("modules"))["nodes"]
+
+
+# --- Context of answers ---------------------------------------------------------------------
+
+
+async def test_answers_get_callers_and_callees_as_sources(
+    project: Project, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    async def sources(**settings: Any) -> list[tuple[str, int, str]]:
+        # One search result only: everything else has to come from the graph.
+        chosen = project.deps.settings.model_copy(update={"answer_search_limit": 1, **settings})
+        async with session_factory() as session:
+            context = await retrieve_context(
+                session, None, chosen, version_id=version_id, query="who calls health()"
+            )
+        return [(s["path"], s["start_line"], s["via"]) for s in context.trace["sources"]]
+
+    version_id = project.versions()[0].id
+    without = await sources(answer_graph="off")
+    assert len(without) == 1 and without[0][2] == "search"
+    for mode in ("spare", "early"):
+        found = await sources(answer_graph=mode)
+        assert found[0] == without[0]
+        assert any(via == "graph" for _, _, via in found)
+    assert len(await sources(answer_graph="spare", answer_graph_neighbors=1)) == 2
+
+    with project.sessions() as s:
+        s.execute(update(RepositoryVersion).values(graph_version=None))
+        s.commit()
+    assert await sources(answer_graph="spare") == without  # no graph, no error
+
+
+async def test_neighbors_of_a_definition(
+    project: Project, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    version_id = project.versions()[0].id
+    async with session_factory() as session:
+        outcome = await HybridSearcher(session, None, project.deps.settings).search(
+            version_id, "ping()", limit=1
+        )
+        assert outcome.items[0].exact_symbol
+        rows = await graph_neighbors(session, version_id, outcome.items, limit=10)
+        texts = [chunk.content for chunk, _ in rows]
+        none = await graph_neighbors(session, version_id, outcome.items, limit=0)
+    assert any("def health" in t for t in texts)  # caller in another file
+    assert outcome.items[0].chunk.id not in {chunk.id for chunk, _ in rows}
+    assert none == []

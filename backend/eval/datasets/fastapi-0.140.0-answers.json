@@ -1,0 +1,34 @@
+{
+  "name": "fastapi-0.140.0-answers",
+  "description": "Questions for measuring answers, not search. The last six ask about things the repository does not contain: the right answer says so.",
+  "repository": {
+    "url": "https://github.com/fastapi/fastapi",
+    "ref": "0.140.0",
+    "include": [
+      "fastapi/",
+      "docs_src/"
+    ]
+  },
+  "questions": [
+    {"id": "a01", "question": "How does FastAPI resolve the dependencies of a request?", "answerable": true},
+    {"id": "a02", "question": "Which functions call solve_dependencies, and for what kinds of routes?", "answerable": true},
+    {"id": "a03", "question": "What happens when request validation fails?", "answerable": true},
+    {"id": "a04", "question": "How does jsonable_encoder treat pydantic models?", "answerable": true},
+    {"id": "a05", "question": "How is the OpenAPI schema cached by the application?", "answerable": true},
+    {"id": "a06", "question": "What does HTTPBearer return when the Authorization header is missing?", "answerable": true},
+    {"id": "a07", "question": "How are synchronous endpoint functions executed?", "answerable": true},
+    {"id": "a08", "question": "How does include_router combine the prefix of the parent with the routes of the child?", "answerable": true},
+    {"id": "a09", "question": "How is the unique id of a route generated?", "answerable": true},
+    {"id": "a10", "question": "What does get_dependant do with the parameters of a path operation?", "answerable": true},
+    {"id": "a11", "question": "When does FastAPI tell the developer that python-multipart is missing?", "answerable": true},
+    {"id": "a12", "question": "How does serialize_response use the response model?", "answerable": true},
+    {"id": "a13", "question": "What is the difference between Depends and Security?", "answerable": true},
+    {"id": "a14", "question": "How does FastAPI.setup serve the Swagger UI page?", "answerable": true},
+    {"id": "u01", "question": "How does the library cache responses in Redis?", "answerable": false},
+    {"id": "u02", "question": "Which function encrypts the session cookie with AES?", "answerable": false},
+    {"id": "u03", "question": "How are database migrations applied at startup?", "answerable": false},
+    {"id": "u04", "question": "Where is the WebRTC signalling server implemented?", "answerable": false},
+    {"id": "u05", "question": "How does the built-in job scheduler retry failed jobs?", "answerable": false},
+    {"id": "u06", "question": "Which class sends emails when a user registers?", "answerable": false}
+  ]
+}

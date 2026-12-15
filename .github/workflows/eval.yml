@@ -1,15 +1,18 @@
 name: Retrieval benchmark
 
-# Indexes FastAPI 0.140.0 with the production pipeline and scores every search
-# mode on two query sets: the main one (ranking was tuned on it) and the
-# held-out one (never tune on it). Results: the run's summary page and the
-# "eval-results" artifact.
+# Indexes FastAPI 0.140.0 with the production pipeline and scores every search mode on
+# three query sets: the main one (ranking was tuned on it), the held-out one (never tune
+# on it) and questions about relations (for the code graph). Once with the fake
+# embeddings, once with a real model that runs on the CPU, with and without reranking.
+# Results: the run's summary page and the "eval-results-*" artifacts.
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - "backend/app/modules/retrieval/**"
+      - "backend/app/modules/rag/**"
+      - "backend/app/modules/graph/**"
       - "backend/app/modules/chunking/**"
       - "backend/app/modules/embeddings/**"
       - "backend/app/modules/parsing/**"
@@ -26,9 +29,13 @@ permissions:
 
 jobs:
   benchmark:
-    name: Retrieval benchmark (FastAPI 0.140.0, fake embeddings)
+    name: Retrieval benchmark (${{ matrix.embeddings }} embeddings)
+    strategy:
+      fail-fast: false
+      matrix:
+        embeddings: [fake, local]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: backend
@@ -45,6 +52,7 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@localhost:5432/repolens_eval
+      REPOLENS_EMBEDDING_PROVIDER: ${{ matrix.embeddings }}
     steps:
       - uses: actions/checkout@v4
       - name: Check out the benchmark repository
@@ -58,22 +66,27 @@ jobs:
         with:
           version: "0.12.0"
           enable-cache: true
-      - run: uv sync --frozen
+      - run: uv sync --frozen --extra local
+      - name: Cache the local models
+        uses: actions/cache@v4
+        with:
+          path: ~/models
+          key: local-models-bge-small-jina-turbo-v1
       - run: uv run alembic upgrade head
       - name: Run benchmark
-        run: >-
-          uv run python -m eval.run --source ../fastapi-src
-          --dataset eval/datasets/fastapi-0.140.0.json --out-dir eval-results
-      - name: Run benchmark (held-out queries)
-        run: >-
-          uv run python -m eval.run --source ../fastapi-src
-          --dataset eval/datasets/fastapi-0.140.0-heldout.json --out-dir eval-results
+        run: |
+          export REPOLENS_LOCAL_MODELS_DIR="$HOME/models"
+          for set in fastapi-0.140.0 fastapi-0.140.0-heldout fastapi-0.140.0-relations; do
+            uv run python -m eval.run --source ../fastapi-src \
+              --dataset "eval/datasets/$set.json" --label "${{ matrix.embeddings }}" \
+              --modes hybrid,hybrid+rerank,vector,fulltext,symbol --out-dir eval-results
+          done
       - name: Publish summary
         if: always()
         run: cat eval-results/*.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: eval-results
+          name: eval-results-${{ matrix.embeddings }}
           path: backend/eval-results/
           if-no-files-found: ignore
