@@ -81,6 +81,27 @@ class Settings(BaseSettings):
     max_symbols_per_file: int = Field(default=5_000, ge=1)
     max_references_per_file: int = Field(default=20_000, ge=1)
 
+    # --- Chunking ------------------------------------------------------------------
+    chunk_max_tokens: int = Field(default=512, ge=64, le=4096)  # estimated tokens
+    chunk_overlap_lines: int = Field(default=2, ge=0, le=50)
+    max_chunks_per_file: int = Field(default=300, ge=1)
+    chunk_batch_files: int = Field(default=100, ge=1, le=1000)
+
+    # --- Embeddings ------------------------------------------------------------------
+    # "fake" needs no key (deterministic hashing; for development and tests).
+    embedding_provider: Literal["fake", "openai", "voyage"] = "fake"
+    embedding_model: str | None = None  # default per provider (see embeddings/providers.py)
+    embedding_dimensions: int | None = Field(default=None, ge=8, le=2000)  # HNSW limit: 2000
+    openai_api_key: SecretStr | None = None
+    openai_base_url: str = "https://api.openai.com/v1"
+    voyage_api_key: SecretStr | None = None
+    voyage_base_url: str = "https://api.voyageai.com/v1"
+    embedding_timeout_s: float = Field(default=60.0, gt=0)
+    embedding_batch_size: int = Field(default=64, ge=1, le=1000)
+    embedding_batch_max_tokens: int = Field(default=50_000, ge=1_000)
+    # Cost guard: stop embedding (version still published, stats say so).
+    max_embedding_tokens_per_job: int = Field(default=5_000_000, ge=1)
+
     # --- Background jobs -------------------------------------------------------------
     job_lease_s: int = Field(default=300, ge=30)  # a running job must heartbeat within this
     job_max_attempts: int = Field(default=3, ge=1)
@@ -100,6 +121,14 @@ class Settings(BaseSettings):
         Used by Alembic and (later) Celery workers, which run synchronous code.
         """
         return self.database_url.replace("+asyncpg", "+psycopg", 1)
+
+    @model_validator(mode="after")
+    def _require_embedding_key(self) -> Settings:
+        if self.embedding_provider == "openai" and self.openai_api_key is None:
+            raise ValueError("REPOLENS_OPENAI_API_KEY is required for the openai provider")
+        if self.embedding_provider == "voyage" and self.voyage_api_key is None:
+            raise ValueError("REPOLENS_VOYAGE_API_KEY is required for the voyage provider")
+        return self
 
     @model_validator(mode="after")
     def _reject_insecure_production_config(self) -> Settings:

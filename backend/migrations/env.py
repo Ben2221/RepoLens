@@ -14,11 +14,14 @@ from sqlalchemy import create_engine, pool
 
 # Import every model module so autogenerate / `alembic check` see all tables.
 import app.modules.auth.models
+import app.modules.chunking.models
+import app.modules.embeddings.models
 import app.modules.jobs.models
 import app.modules.parsing.models
 import app.modules.repositories.models  # noqa: F401
 from app.core.config import get_settings
 from app.infra.db import Base
+from app.modules.embeddings.registry import HNSW_INDEX_PREFIX
 
 config = context.config
 if config.config_file_name is not None:
@@ -45,6 +48,15 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def include_object(
+    obj: object, name: str | None, type_: str, reflected: bool, compare_to: object
+) -> bool:
+    """Per-embedding-model HNSW indexes are created at runtime when a model is
+    registered (they depend on its id and dimensions), so autogenerate must
+    not report them as drift."""
+    return not (type_ == "index" and reflected and (name or "").startswith(HNSW_INDEX_PREFIX))
+
+
 def run_migrations_online() -> None:
     engine = create_engine(_database_url(), poolclass=pool.NullPool)
     with engine.connect() as connection:
@@ -52,6 +64,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            include_object=include_object,
         )
         with context.begin_transaction():
             context.run_migrations()

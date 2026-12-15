@@ -11,6 +11,7 @@ dependencies = [
     "email-validator>=2.4.0",
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
+    "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
@@ -53,6 +54,7 @@ ignore = []
 "tests/**" = ["S101", "S105", "S106", "PT018"]
 "migrations/**" = ["N999"]
 "app/modules/ingestion/errors.py" = ["N818"]  # domain names read better without an Error suffix
+"app/modules/embeddings/providers.py" = ["N818"]  # same convention as ingestion errors
 
 [tool.mypy]
 python_version = "3.12"

@@ -37,6 +37,9 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | `tests/unit/test_parsing_java_cpp.py` | Java package-qualified names, records, modifiers/annotations, static/wildcard imports, generics stripped; C++ namespaces, templates, out-of-line `Foo::bar`, prototypes vs definitions, destructors, operators, includes, `std::`/`->` calls; C grammar with typedefs and pointer declarators |
 | `tests/unit/test_parsing_base.py` | Timeout -> `failed`, symbol/reference caps -> `partial`, 3000-level nesting without recursion error, non-ASCII byte offsets, empty file, doc comment adjacency, registry mapping, adapter crash isolated per file, helpers, LIKE escaping |
 | `tests/integration/test_parsing.py` | Symbols/references stored with real parent FKs, file statuses and version stats; **only changed files re-parsed on a new commit**; adapter version bump re-parses on the same commit (rows replaced, not duplicated); crashing adapter fails one file only; outline/search API (ranking, kind filter, literal `_`/`%`, validation); **tenant isolation** |
+| `tests/unit/test_chunker.py` | Whole-symbol chunks, module gaps, leading comments (not C preprocessor lines), headers, folded class summaries, balanced overlapping windows with full coverage, budget never exceeded (3 budgets), giant single line, namespaces/declarations, Markdown headings and fences, text fallback, empty files, chunk cap, hash determinism, estimator basics |
+| `tests/unit/test_embedding_providers.py` | Identifier tokenizer, fake determinism/normalisation/lexical similarity; OpenAI and Voyage request shapes, out-of-order responses, retries with Retry-After, long Retry-After deferred to the job, 5xx/network transient, 401 permanent without retry or body echo, malformed responses, defaults, key required, dimension limit, request grouping |
+| `tests/integration/test_chunking_embedding.py` | Chunks stored with symbols, every chunk embedded, HNSW index valid, **ANN query uses the partial index (`EXPLAIN`)**, **unchanged files reuse chunks and vectors across commits**, **cross-repository dedupe (zero provider calls)**, parser upgrade re-chunks without re-embedding, budget stop then completion, provider outage retry keeps progress, idempotent model registration, chunks API + stats, tenant isolation |
 | `tests/integration/test_migrations.py` | Alembic upgrade -> downgrade -> upgrade; extensions and tables present/absent |
 | `tests/integration/test_repositories_api.py` | Connect (202 + enqueue), error mapping, duplicates by GitHub id, per-user independence, **tenant isolation**, quota, keyset pagination, sync conflict, tree/file/languages after ingestion, traversal-looking paths 404, cascade delete |
 | `tests/integration/test_ingestion_pipeline.py` | Full ingest, same-commit no-op, **content-addressed reuse across commits**, duplicate delivery, live-lease exclusion, **expired-lease takeover with fencing**, transient retry + backoff, bounded retries, permanent failure keeps previous index, DB-enforced single active job, sweeper |
@@ -46,11 +49,12 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 
 | Check | Status (2026-12-14) |
 |---|---|
-| Unit tests | 198 passed (Windows, Python 3.12) |
+| Unit tests | 233 passed (Windows, Python 3.12) |
 | ruff, ruff format, mypy --strict | Pass |
-| Migration SQL vs model DDL (0002, 0003, 0004) | Compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK |
+| Migration SQL vs model DDL (0002-0005) | Compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK |
 | Celery app | Imports without a broker; 3 tasks registered; acks_late, prefetch=1, beat schedule verified |
-| Integration tests (43) | **Not yet run**: the development laptop cannot run PostgreSQL. They run in CI and must pass before Phases 1-3 are considered verified. |
+| Integration tests (52) | Run in CI on every push (Postgres + pgvector service). The development laptop cannot run PostgreSQL. Phases 1-4 count as verified only once CI is green. |
+| Real embedding providers | Tested against mocked HTTP only; no live OpenAI/Voyage call has been made (no API keys configured). |
 | Parser on a real codebase | Smoke run over FastAPI's source (1,130 Python files): all `parsed`, no errors. No throughput figure is published until measured under controlled conditions (Phase 10). |
 | Worker against real Redis + GitHub | **Not yet run** (manual smoke test via `docker compose up`) |
 

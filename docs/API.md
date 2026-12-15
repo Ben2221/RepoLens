@@ -73,7 +73,7 @@ All require `Authorization: Bearer`. Another user's repository or job is a `404`
 | DELETE | `/api/v1/repositories/{id}` | `204` (cascades to versions, files, jobs) |
 | POST | `/api/v1/repositories/{id}/sync` | `202 JobOut`; `409 job_already_active` |
 | GET | `/api/v1/repositories/{id}/jobs?cursor=&limit=` | `Page[JobOut]` |
-| GET | `/api/v1/jobs/{id}` | `JobOut`: `status`, `stage` (`queued`, `resolving`, `downloading`, `processing`, `parsing`, `finalizing`, `done`), `attempts`, `files_processed`, `bytes_downloaded`, `error_code` |
+| GET | `/api/v1/jobs/{id}` | `JobOut`: `status`, `stage` (`queued`, `resolving`, `downloading`, `processing`, `parsing`, `chunking`, `embedding`, `finalizing`, `done`), `attempts`, `files_processed`, `bytes_downloaded`, `error_code` |
 | GET | `/api/v1/repositories/{id}/tree?version=` | Flat sorted list of `{path, language, size_bytes, line_count, skip_reason}`; `409 repository_not_ready` |
 | GET | `/api/v1/repositories/{id}/files?path=&version=` | File metadata + `content` (null when skipped); `404 file_not_found` |
 | GET | `/api/v1/repositories/{id}/languages?version=` | Per-language files/bytes/lines + skip counters |
@@ -100,6 +100,31 @@ no symbols), or `null` (language not parsed). `GET /files` also returns `parse_s
 
 Search is intentionally simple (substring + ranking) and not paginated: it is a "go to symbol"
 lookup. Fuzzy/semantic ranking arrives with hybrid retrieval in Phase 5.
+
+### Chunks and index stats (Phase 4)
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/v1/repositories/{id}/chunks?path=&version=` | `{path, commit_sha, chunker_version, chunks[]}`; each chunk: `id`, `kind`, `start_line`, `end_line`, `symbol_id`, `token_count` (estimated), `header`, `content`, `metadata` (`part`/`parts` for split chunks). `404 file_not_found` |
+
+Chunk `kind`: `function` (function/method/constructor), `class` (whole small type),
+`class_summary` (big type with member bodies folded to signatures), `module` (code outside
+symbols), `section` (Markdown heading section), `text` (line windows for everything else).
+
+`RepositoryOut.active_version.stats` now includes:
+
+```json
+{
+  "languages": {...}, "skipped": {...},
+  "parsing":   {"files": {"parsed": 120, "partial": 2}, "symbols": 1840},
+  "chunking":  {"chunks": 2300, "tokens": 610000},
+  "embedding": {"model": "voyage/voyage-code-3@1024", "embedded": 2300, "missing": 0,
+                "this_job": {"new": 150, "reused": 2150, "tokens": 41000, "truncated": false}}
+}
+```
+
+`missing > 0` means the per-job embedding budget stopped early (`truncated`) or the provider was
+switched; the next sync of the same commit completes it. The numbers above are illustrative.
 
 ## Planned endpoints
 

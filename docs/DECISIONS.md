@@ -167,6 +167,53 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
 * **Consequences:** A crash loses at most one batch of work. While a same-commit re-parse runs,
   readers of the active version see each file's old or new symbols, never a mix within a file.
 
+## ADR-023: Structural chunks with context headers
+
+* **Context:** Retrieval quality depends on chunks being meaningful units; a method body alone
+  often lacks the class and file it belongs to.
+* **Decision:** Chunk along symbol boundaries (whole function/class when it fits; folded class
+  summary + per-method chunks when it does not; windows only as a last resort). Prefix each
+  embedding input with a short header (file, language, qualified symbol, enclosing class).
+* **Alternatives:** Fixed-size line/token windows (simple, but cut functions in half and mix
+  unrelated code); one chunk per file (too coarse to rank, exceeds budgets); LLM-written chunk
+  summaries (better recall in some reports, but an LLM call per chunk: cost, latency, and a
+  hallucination surface in the index).
+* **Consequences:** Citations map to real line ranges; summaries make "what does this class do"
+  answerable; granularity is a tunable to validate with the Phase 5 evaluation, not assumed.
+
+## ADR-024: Estimated token counts instead of the provider's tokenizer
+
+* **Decision:** A deterministic regex-based estimate, calibrated against tiktoken `cl100k_base` on
+  FastAPI's repository (21,916 twenty-line blocks): real/estimate median 0.75, p99 1.01, max 2.35.
+* **Why:** No runtime download, no per-provider tokenizer, fast. Sizing only needs a reliable
+  upper bound; the worst observed underestimate on a 512-token chunk is ~1,200 real tokens, far
+  below every supported model's input limit (8k+).
+* **Consequences:** Chunks are ~25% smaller than the nominal budget on average. Re-calibrate if
+  the formula or chunk size changes; the measured figures apply to that corpus only.
+
+## ADR-025: One vector column, one partial HNSW index per model
+
+* **Decision:** Untyped `vector` column; per-model expression index created when the model is
+  registered; queries inline the model id.
+* **Alternatives:** One table per model (DDL per model as well, plus dynamic table names in every
+  query); fixed dimension for all models (forces truncation or padding; blocks model comparison);
+  a separate vector database (ADR-002).
+* **Consequences:** Model switches and side-by-side evaluation are possible without migrations;
+  index creation is runtime DDL (guarded by an advisory lock, `CONCURRENTLY`); query code must keep
+  the cast, operator and literal predicate in sync with the index (tested via `EXPLAIN`).
+
+## ADR-026: Embedding dedupe by content hash, across repositories
+
+* **Decision:** Before calling the provider, reuse any existing vector whose chunk has the same
+  `sha256(header + content)` and model, regardless of repository.
+* **Why:** Unchanged files across commits, re-chunking that produces identical text, forks and
+  vendored code would otherwise be paid for again. A vector is a pure function of (text, model),
+  so reuse reveals nothing the requesting tenant does not already have; retrieval remains scoped
+  by the tenant's own `version_id`.
+* **Consequences:** Provider cost scales with *distinct* text. Embeddings are still stored per chunk
+  (see DATABASE.md for the trade-off). If providers ever become non-deterministic for the same
+  input, reuse is still acceptable: vectors would differ only by noise.
+
 ## ADR-010: Tarball download instead of git clone (Phase 2, accepted in planning)
 
 * **Decision:** Stream the GitHub tarball with size caps; compute git blob SHAs locally.

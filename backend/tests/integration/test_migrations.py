@@ -26,6 +26,9 @@ TABLES = {
     "ingestion_jobs",
     "code_symbols",
     "symbol_references",
+    "code_chunks",
+    "embedding_models",
+    "chunk_embeddings",
 }
 
 

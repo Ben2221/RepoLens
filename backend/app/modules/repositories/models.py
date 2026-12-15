@@ -160,6 +160,9 @@ class File(Base):
     # Extractor version that produced this file's symbols; files parsed by an
     # older adapter version are re-parsed on the next indexing job.
     parser_version: Mapped[int | None] = mapped_column(SmallInteger)
+    # Phase 4: chunker version that produced this file's chunks (NULL = not
+    # chunked yet). Reset to NULL whenever the file is re-parsed.
+    chunker_version: Mapped[int | None] = mapped_column(SmallInteger)
 
 
 class VersionFile(Base):

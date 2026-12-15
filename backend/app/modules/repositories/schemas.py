@@ -30,6 +30,8 @@ class VersionOut(BaseModel):
     total_bytes: int
     created_at: datetime
     indexed_at: datetime | None
+    # languages, skipped, parsing, chunking, embedding (see docs/API.md)
+    stats: dict[str, Any] = {}
 
 
 class RepositoryOut(BaseModel):

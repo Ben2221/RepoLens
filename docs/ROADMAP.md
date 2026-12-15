@@ -8,8 +8,8 @@ Each phase ends with: tests passing, docs updated, summary, and approval before 
 | 1 | Auth | Users, argon2id, JWT + refresh rotation, `current_user`, rate limiting | Yes | **Implemented**; unit-verified, integration tests pending a Postgres run |
 | 2 | Repos + ingestion | GitHub client, job state machine, Celery, safe fetch/extract, filters, content-addressed files | Yes | **Implemented**; unit-verified, integration tests pending. SSE progress moved to Phase 7 (polling `GET /jobs/{id}` meanwhile). Sync endpoint already reuses unchanged files. |
 | 3 | Parsing | Adapter protocol; Python, then JS/TS, Java, C++; symbols, imports, call sites | Yes | **Implemented**; adapters unit-verified (incl. C and TSX), DB integration tests pending. Symbol search API pulled forward from Phase 5 (name substring; trigram ranking/fusion stays in Phase 5). |
-| 4 | Chunking + embeddings | Structural chunker, token-aware splitting, dedupe, providers (2 real + fake), HNSW | Yes | Next |
-| 5 | Retrieval + eval v1 | Vector, FTS, trigram, RRF hybrid, filters, search API, benchmark dataset, comparison | Yes | |
+| 4 | Chunking + embeddings | Structural chunker, token-aware splitting, dedupe, providers (2 real + fake), HNSW | Yes | **Implemented**; unit-verified, DB integration tests pending. Real providers tested against mocked HTTP only (no API keys yet). |
+| 5 | Retrieval + eval v1 | Vector, FTS, trigram, RRF hybrid, filters, search API, benchmark dataset, comparison | Yes | Next. Carry-overs: `tsvector` column on chunks (deferred from Phase 4), inline `model_id` in ANN queries (partial index), async query embedding |
 | 6 | RAG Q&A | Prompt registry, context packing, validated citations, streaming, conversations | Yes | |
 | 7 | Frontend MVP | Auth, dashboard, explorer, search, chat with citations, Playwright | Yes | |
 | 8 | Incremental indexing | Sync, hash diff, reuse, re-resolution, GC, concurrency tests | Yes | |

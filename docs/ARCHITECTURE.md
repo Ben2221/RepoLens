@@ -98,7 +98,7 @@ sequenceDiagram
   W->>G: stream tarball (size-capped)
   W->>W: safe extract, filter, compute git blob sha
   W->>DB: reuse unchanged file rows (content addressing)
-  W->>W: parse new/changed files only (Phase 3), chunk (Phase 4)
+  W->>W: parse + chunk new/changed files only; embed chunks lacking a vector (dedupe by hash)
   W->>DB: symbols + references per batch (fenced), chunks, embeddings
   W->>DB: resolve graph edges, flip active_version_id [one transaction]
 ```
@@ -127,6 +127,33 @@ files of version V where language is supported AND parser_version IS DISTINCT FR
   commit.
 * **Failure model:** syntax errors give `partial` results (tree-sitter is error-tolerant); a
   timeout or adapter crash marks just that file `failed`; the job continues.
+
+### Chunking and embedding (Phase 4, implemented)
+
+```
+parse (Phase 3) -> chunk files whose chunker_version is outdated (batches of 100, replace per file)
+               -> embed chunks of the version that have no vector for the active model:
+                    batch of 256 chunks -> look up vectors by content_hash (dedupe)
+                    -> provider calls for the rest (<= 64 inputs / 50k est. tokens per request,
+                       outside any transaction) -> insert under the job fence
+               -> finalize: stats.chunking / stats.embedding
+```
+
+* **Chunker** (`app/modules/chunking/chunker.py`, pure): whole symbols when they fit the budget
+  (512 estimated tokens), folded class summaries for big classes, balanced line windows for big
+  functions (cut at blank lines, 2-line overlap, no tiny tail), module chunks for code between
+  symbols (leading comments stay with their definition), heading sections for Markdown, line
+  windows for everything else. Every chunk has a context header (file, language, symbol, enclosing
+  class or heading path) that is embedded with the code but not quoted in citations.
+* **Token estimate** (`tokens.py`): offline formula calibrated against cl100k on FastAPI
+  (upper bound for ~99% of blocks); see ADR-024.
+* **Providers** (`app/modules/embeddings/providers.py`): `fake` (default, deterministic feature
+  hashing), OpenAI `text-embedding-3-small`, Voyage `voyage-code-3`; transient/permanent error
+  mapping feeds the job retry machinery, so an outage pauses a job and it resumes where it stopped.
+* **Cost guard:** `max_embedding_tokens_per_job`; when hit, the version is still published (symbol
+  search and, later, full-text work) and `stats.embedding.missing` says how much is left.
+* **Long jobs:** a job killed by Celery's time limit is taken over after its lease expires and
+  resumes from the stored progress markers (`parser_version`, `chunker_version`, existing vectors).
 
 ### Question answering (Phase 6)
 

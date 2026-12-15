@@ -15,7 +15,7 @@ paths and line references.
 | Authentication (argon2id, JWT + rotating refresh tokens, rate limiting) | Implemented (Phase 1); DB integration tests pending |
 | Public GitHub repository ingestion (async jobs, streaming archive reader, content-addressed files) | Implemented (Phase 2); DB integration tests pending |
 | Tree-sitter parsing: Python, JS/JSX, TS/TSX, Java, C, C++ (symbols, imports, calls, inheritance) + symbol search/outline API | Implemented (Phase 3); DB integration tests pending |
-| Structural chunking + embeddings in pgvector | Planned (Phase 4) |
+| Structural chunking + embeddings in pgvector (fake/OpenAI/Voyage providers, dedupe, per-model HNSW) | Implemented (Phase 4); DB integration tests pending |
 | Hybrid retrieval (vector + full-text + RRF) with evaluation | Planned (Phase 5) |
 | Source-grounded Q&A with validated citations | Planned (Phase 6) |
 | React frontend | Planned (Phase 7) |

@@ -70,11 +70,23 @@ Accepted trade-offs (revisit later):
 | SQL wildcard injection in search | `%`, `_`, `\` in user input escaped before `ILIKE` (bound parameter, never string-built SQL) | `escape_like` |
 | Cross-tenant access | Symbol endpoints go through `RepositoryService.get_owned` + version resolution; tested 404 for other users | `SymbolService` |
 
+## Implemented (Phase 4: chunking and embeddings)
+
+| Threat | Control | Where |
+|---|---|---|
+| API key leakage | Keys only from env (`SecretStr`, redacted in logs/repr); sent only to the configured provider base URL; provider error bodies are never logged or returned (some echo inputs/headers) | `providers.py`, `config.py` |
+| SSRF via provider URL | Base URLs are deployment configuration, never user input; redirects not followed | `_HttpEmbeddings` |
+| Cost exhaustion | Per-job estimated-token budget; dedupe means repeated content is free; per-file chunk cap; request size caps (inputs and tokens) | settings, `pipeline._embed` |
+| Worker blocked by rate limits | In-client retries capped at 20 s waits; longer `Retry-After` is handed to the job's backoff instead of sleeping | `_HttpEmbeddings._post` |
+| Data sent to third parties | Only public repositories are indexed in the MVP; with a real provider, chunk text (and file paths in headers) goes to that provider. The `fake` provider sends nothing. Must be revisited before private repositories (Phase 11). | by design |
+| Runtime DDL | Only integers from our own table are formatted into the HNSW `CREATE INDEX`; serialised by an advisory lock | `registry.py` |
+| Chunker crash on hostile input | Per-file isolation (file gets no chunks, marked done); giant lines split by binary search; chunk count capped | `chunking/stage.py`, `chunker.py` |
+
 ## Planned
 
 | Threat | Mitigation | Phase |
 |---|---|---|
-| Resource exhaustion (later stages) | Token budgets, embedding batch caps, LLM rate limits | 4-6 |
+| Resource exhaustion (later stages) | LLM token budgets and rate limits | 6 |
 | Prompt injection | Repo text only inside delimited context blocks; system prompt treats it as data; no tools in MVP; server-side citation validation; adversarial fixtures | 6 |
 | XSS via rendered code/answers | `rehype-sanitize`, CSP, no `dangerouslySetInnerHTML` | 7 |
 | Cross-tenant leakage | All retrieval requires an ownership-checked `version_id`; cross-tenant tests; optional Postgres RLS | 2-11 |

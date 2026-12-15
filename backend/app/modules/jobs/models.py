@@ -66,6 +66,8 @@ class JobStage(enum.StrEnum):
     DOWNLOADING = "downloading"
     PROCESSING = "processing"
     PARSING = "parsing"
+    CHUNKING = "chunking"
+    EMBEDDING = "embedding"
     FINALIZING = "finalizing"
     DONE = "done"
 

@@ -20,6 +20,7 @@ from app.infra.db import create_api_engine, create_session_factory
 from app.infra.rate_limit import RateLimiter
 from app.infra.redis import create_redis
 from app.modules.auth.router import router as auth_router
+from app.modules.chunking.router import router as chunks_router
 from app.modules.health.router import router as health_router
 from app.modules.ingestion.github import GitHubClient
 from app.modules.jobs.queue import CeleryJobQueue
@@ -97,6 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_v1.include_router(auth_router)
     api_v1.include_router(repositories_router)
     api_v1.include_router(symbols_router)
+    api_v1.include_router(chunks_router)
     app.include_router(api_v1)
 
     return app

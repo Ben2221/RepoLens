@@ -2,7 +2,7 @@
 
 PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 
-## Current state (Phase 3)
+## Current state (Phase 4)
 
 | Migration | Content |
 |---|---|
@@ -10,6 +10,7 @@ PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 | `0002` auth | `users`, `refresh_tokens` |
 | `0003` repositories + ingestion | `repositories`, `repository_versions`, `files`, `version_files`, `ingestion_jobs` |
 | `0004` parsing | `code_symbols`, `symbol_references`; `files.parse_status`, `files.parser_version`; `parsing` job stage |
+| `0005` chunks + embeddings | `code_chunks`, `embedding_models`, `chunk_embeddings`; `files.chunker_version`; `chunking`/`embedding` stages |
 
 ### Phase 2 tables
 
@@ -20,6 +21,39 @@ PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 | `files` | bigint identity id, `path`, `blob_sha` (git object id), `language`, `size_bytes`, `line_count`, `content`, `skip_reason` | `UNIQUE (repository_id, path, blob_sha)`; CHECK `(content IS NULL) = (skip_reason IS NOT NULL)` |
 | `version_files` | `(version_id, file_id)` PK | index on `file_id` for reverse lookups / GC |
 | `ingestion_jobs` | `status`, `stage`, `attempts` (fencing token), `run_after`, `heartbeat_at`, progress counters, `error_code` | **partial unique** `(repository_id) WHERE status IN ('queued','running')`; `(repository_id, id)` for history; CHECKs on enums |
+
+### Phase 4 tables
+
+| Table | Key columns | Constraints / indexes |
+|---|---|---|
+| `code_chunks` | bigint id, `file_id`, `symbol_id` (SET NULL), `kind`, line range, `header`, `content`, `token_count` (estimate), `content_hash` (sha256 of header + content), `extra` | CHECK kind, line range, hash length 32; `(file_id, start_line)`; `(content_hash)` for dedupe; `(symbol_id)` |
+| `embedding_models` | smallint id, `provider`, `name`, `dimensions` | `UNIQUE (provider, name, dimensions)`; CHECK `dimensions BETWEEN 1 AND 2000` (HNSW limit for `vector`) |
+| `chunk_embeddings` | `(chunk_id, model_id)` PK, `embedding vector` (untyped) | chunk FK CASCADE, model FK RESTRICT; **one partial HNSW index per model**, created at runtime |
+| `files` (new column) | `chunker_version` smallint | NULL = not chunked; reset to NULL when the file is re-parsed |
+
+Design notes:
+
+* **Untyped `vector` column + partial expression index per model.**
+  `CREATE INDEX CONCURRENTLY ix_chunk_embeddings_hnsw_m{id} ON chunk_embeddings USING hnsw
+  ((embedding::vector(D)) vector_cosine_ops) WITH (m = 16, ef_construction = 64) WHERE model_id = {id}`
+  is issued by `embeddings/registry.py` when a model is first used (advisory lock, rebuilds an
+  INVALID leftover). One table serves models of any size; switching models never mixes vector
+  spaces. Alembic's autogenerate ignores these indexes (`include_object` in `migrations/env.py`).
+* **Queries must match the index exactly:** same cast `embedding::vector(D)`, same operator class
+  (`<=>`, cosine), and `model_id = <literal>`. A *bound* model id breaks it: once a driver switches
+  to a generic prepared plan (psycopg/asyncpg do after a few executions), the planner cannot prove
+  `model_id = $1` implies the index predicate and falls back to a sequential scan. The model id is
+  our own integer, so it is inlined. Covered by an integration test that checks `EXPLAIN`.
+* **Vectors are stored per chunk, but computed once per distinct text.** The provider is only
+  called for `content_hash` values that have no vector yet for that model (any repository);
+  duplicates copy the existing vector. Storage is duplicated (4 bytes x dimensions per chunk),
+  provider cost and latency are not. Keying the vector table by hash instead would make ANN results
+  hashes that then fan out to chunks, complicating retrieval and filtered recall.
+* **No unique constraint on chunk ranges.** The planned `UNIQUE (file_id, start_line, end_line,
+  kind)` does not hold: parts of a split class summary share the class's range. Idempotency comes
+  from replace-per-file under the job fence instead (as for symbols).
+* **`tsvector` deferred to Phase 5**, where full-text search is designed and evaluated (identifier
+  splitting needs care). Adding a stored generated column later rewrites the table once; acceptable.
 
 ### Phase 3 tables
 
@@ -143,7 +177,6 @@ version because resolution depends on the other files in that version.
 | `UNIQUE (repository_id, commit_sha)` on versions | Idempotent version creation |
 | `UNIQUE (repository_id, path, blob_sha)` on files | Content-addressing key |
 | Partial `UNIQUE (repository_id) WHERE status IN ('queued','running')` on jobs | At most one active job per repository |
-| `UNIQUE (file_id, start_line, end_line, kind)` on chunks | Idempotent retries |
 | `ON DELETE CASCADE` below `repositories` | Deleting a repository removes its data (run as a background job) |
 | `ON DELETE RESTRICT` on `embedding_models` | Cannot drop a model that still has vectors |
 | `CHECK` constraints for enum-like text columns | Easier to evolve than native ENUM types |
@@ -157,7 +190,8 @@ version because resolution depends on the other files in that version.
 | `version_files (file_id)` | Garbage collection reverse lookup |
 | `code_symbols (file_id, start_line)`, GIN trigram on `name` | File outline; symbol substring / fuzzy identifier match |
 | GIN on `code_chunks.tsv` | Full-text search |
-| HNSW partial expression index per embedding model | Approximate nearest neighbour search |
+| HNSW partial expression index per embedding model (runtime-created) | Approximate nearest neighbour search |
+| `code_chunks (content_hash)` | Embedding dedupe lookup |
 | `resolved_edges (version_id, source_symbol_id)` and `(version_id, target_symbol_id)` | Outgoing / incoming traversal |
 | `messages (conversation_id, created_at)` | Keyset pagination of chat history |
 

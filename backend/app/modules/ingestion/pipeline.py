@@ -6,6 +6,7 @@ Flow for one job::
           -> (already indexed? finish) -> download tarball (temp file, capped)
           -> stream archive -> filter/classify -> persist files in batches
           -> parse changed files (tree-sitter; symbols + references, batched)
+    -> chunk changed files -> embed chunks without a vector (deduped by hash)
     -> finalize (version ready + repository.active_version_id) in ONE transaction
 
 Correctness properties
@@ -37,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, literal, select, text, tuple_, update
+from sqlalchemy import Engine, func, literal, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import OperationalError
@@ -45,6 +46,18 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.modules.chunking.chunker import ChunkLimits
+from app.modules.chunking.stage import chunk_pending, store_chunks, version_chunk_stats
+from app.modules.chunking.stage import select_pending as select_unchunked
+from app.modules.embeddings.providers import EmbeddingProvider, create_provider
+from app.modules.embeddings.registry import ensure_model
+from app.modules.embeddings.stage import (
+    existing_vectors,
+    request_groups,
+    select_unembedded,
+    store_embeddings,
+    version_embedding_stats,
+)
 from app.modules.ingestion.archive import ArchiveLimits, ArchiveStats, iter_archive
 from app.modules.ingestion.errors import (
     IngestionError,
@@ -92,6 +105,8 @@ class IngestionDeps:
     github_factory: Callable[[], GitHubClient]
     file_filter: FileFilter = field(default_factory=FileFilter)
     parsers: AdapterRegistry = field(default_factory=get_registry)
+    # None = build from settings (create_provider). Tests inject a fake.
+    embeddings_factory: Callable[[], EmbeddingProvider] | None = None
     clock: Clock = utcnow
 
 
@@ -281,6 +296,15 @@ class _Run:
         self.deps = deps
         self.s = deps.settings
         self._last_beat = time.monotonic()
+        # Per-job embedding numbers (not derivable from the DB afterwards).
+        self.embed_report: dict[str, Any] = {
+            "model": None,
+            "model_id": None,
+            "new": 0,  # unique texts sent to the provider
+            "reused": 0,  # chunks that got an existing vector (dedupe)
+            "tokens": 0,  # estimated tokens sent
+            "truncated": False,  # stopped by max_embedding_tokens_per_job
+        }
 
     def execute(self) -> None:
         with self.deps.session_factory() as session:
@@ -299,9 +323,10 @@ class _Run:
 
             version_id, already_ready = self._upsert_version(meta, sha)
             if already_ready:
-                # Same commit as before: nothing to download, but files parsed
-                # by an older adapter version are re-parsed.
-                self._parse(version_id)
+                # Same commit as before: nothing to download, but work left by
+                # older adapter/chunker versions, a model switch or an earlier
+                # embedding budget stop is completed.
+                self._index(version_id)
                 self._finalize(version_id, totals=None)
                 return
 
@@ -317,9 +342,14 @@ class _Run:
                 self._stage(JobStage.PROCESSING, bytes_downloaded=downloaded)
                 totals = self._process_archive(tmp, version_id)
 
-        # Outside the GitHub client block: parsing needs no network.
-        self._parse(version_id)
+        # Outside the GitHub client block: these stages need no GitHub access.
+        self._index(version_id)
         self._finalize(version_id, totals)
+
+    def _index(self, version_id: uuid.UUID) -> None:
+        self._parse(version_id)
+        self._chunk(version_id)
+        self._embed(version_id)
 
     # --- steps ---
 
@@ -485,6 +515,96 @@ class _Run:
             self._last_beat = time.monotonic()
             after_id = pending[-1].id
 
+    def _chunk(self, version_id: uuid.UUID) -> None:
+        self._stage(JobStage.CHUNKING)
+        limits = ChunkLimits(
+            max_tokens=self.s.chunk_max_tokens,
+            overlap_lines=self.s.chunk_overlap_lines,
+            max_chunks=self.s.max_chunks_per_file,
+        )
+        after_id = 0
+        while True:
+            with self.deps.session_factory() as session:
+                pending = select_unchunked(
+                    session, version_id, after_id=after_id, limit=self.s.chunk_batch_files
+                )
+            if not pending:
+                return
+            results = []
+            for f in pending:
+                results.append((f.id, chunk_pending(f, limits)))
+                self._heartbeat_if_due(JobStage.CHUNKING)
+            with self.deps.session_factory() as session:
+                _fenced_update(session, self.claim, heartbeat_at=self.deps.clock())
+                store_chunks(session, results)
+                session.commit()
+            self._last_beat = time.monotonic()
+            after_id = pending[-1].id
+
+    def _embed(self, version_id: uuid.UUID) -> None:
+        """Embed every chunk of the version that has no vector for the active
+        model. Provider calls happen outside transactions; each batch's
+        vectors are written under the job fence."""
+        self._stage(JobStage.EMBEDDING)
+        factory = self.deps.embeddings_factory or (lambda: create_provider(self.s))
+        provider = factory()
+        try:
+            with self.deps.session_factory() as session:
+                engine = session.get_bind()
+            if not isinstance(engine, Engine):  # sessions are always engine-bound here
+                raise TypeError("Embedding stage needs an Engine-bound session factory")
+            model_id = ensure_model(engine, provider.spec)
+            self.embed_report.update(model=provider.spec.label, model_id=model_id)
+            after_id = 0
+            while not self.embed_report["truncated"]:
+                with self.deps.session_factory() as session:
+                    batch = select_unembedded(
+                        session,
+                        version_id,
+                        model_id,
+                        after_id=after_id,
+                        # Several requests' worth per DB round trip.
+                        limit=self.s.embedding_batch_size * 4,
+                    )
+                    if not batch:
+                        return
+                    vectors = existing_vectors(session, model_id, {c.content_hash for c in batch})
+                self.embed_report["reused"] += sum(1 for c in batch if c.content_hash in vectors)
+
+                # Unique texts still missing (identical chunks in one batch: one call).
+                missing: dict[bytes, tuple[bytes, str, int]] = {}
+                for c in batch:
+                    if c.content_hash not in vectors:
+                        missing.setdefault(c.content_hash, (c.content_hash, c.text, c.token_count))
+                for group in request_groups(
+                    list(missing.values()),
+                    max_inputs=self.s.embedding_batch_size,
+                    max_tokens=self.s.embedding_batch_max_tokens,
+                ):
+                    tokens = sum(item[2] for item in group)
+                    if self.embed_report["tokens"] + tokens > self.s.max_embedding_tokens_per_job:
+                        self.embed_report["truncated"] = True
+                        break
+                    embedded = provider.embed([item[1] for item in group], "document")
+                    vectors.update(zip((item[0] for item in group), embedded, strict=True))
+                    self.embed_report["tokens"] += tokens
+                    self.embed_report["new"] += len(group)
+                    self._heartbeat_if_due(JobStage.EMBEDDING)
+
+                rows = [(c.id, vectors[c.content_hash]) for c in batch if c.content_hash in vectors]
+                with self.deps.session_factory() as session:
+                    _fenced_update(session, self.claim, heartbeat_at=self.deps.clock())
+                    store_embeddings(session, model_id, rows)
+                    session.commit()
+                self._last_beat = time.monotonic()
+                after_id = batch[-1].id
+        finally:
+            provider.close()
+
+    def _heartbeat_if_due(self, stage: JobStage) -> None:
+        if time.monotonic() - self._last_beat >= HEARTBEAT_EVERY_S:
+            self._stage(stage)
+
     def _parse_heartbeat(self) -> None:
         if time.monotonic() - self._last_beat >= HEARTBEAT_EVERY_S:
             self._stage(JobStage.PARSING)
@@ -507,7 +627,7 @@ class _Run:
         now = self.deps.clock()
         with self.deps.session_factory() as session:
             _fenced_update(session, self.claim, stage=JobStage.FINALIZING, heartbeat_at=now)
-            parsing = version_parse_stats(session, version_id)
+            index_stats = self._index_stats(session, version_id)
             if totals is not None:
                 session.execute(
                     update(RepositoryVersion)
@@ -520,19 +640,17 @@ class _Run:
                         stats={
                             "languages": totals.languages,
                             "skipped": dict(totals.skipped),
-                            "parsing": parsing,
+                            **index_stats,
                         },
                         indexed_at=now,
                     )
                 )
             else:
-                # JSONB concatenation: replace only the "parsing" key.
+                # JSONB concatenation: replace only the index keys.
                 session.execute(
                     update(RepositoryVersion)
                     .where(RepositoryVersion.id == version_id)
-                    .values(
-                        stats=RepositoryVersion.stats.op("||")(literal({"parsing": parsing}, JSONB))
-                    )
+                    .values(stats=RepositoryVersion.stats.op("||")(literal(index_stats, JSONB)))
                 )
             # Publish: readers switch to the new version atomically with the
             # job being marked succeeded.
@@ -551,6 +669,22 @@ class _Run:
                 error_detail=None,
             )
             session.commit()
+
+    def _index_stats(self, session: Session, version_id: uuid.UUID) -> dict[str, Any]:
+        chunking = version_chunk_stats(session, version_id)
+        report = dict(self.embed_report)
+        model_id = report.pop("model_id")
+        embedded = version_embedding_stats(session, version_id, model_id) if model_id else 0
+        return {
+            "parsing": version_parse_stats(session, version_id),
+            "chunking": chunking,
+            "embedding": {
+                "model": report.pop("model"),
+                "embedded": embedded,
+                "missing": chunking["chunks"] - embedded,
+                "this_job": report,
+            },
+        }
 
 
 def _count_lines(text_value: str) -> int:
