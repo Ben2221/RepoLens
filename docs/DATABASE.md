@@ -1,0 +1,176 @@
+# Database
+
+PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
+
+## Current state (Phase 3)
+
+| Migration | Content |
+|---|---|
+| `0001` baseline | Enables `vector`, `pg_trgm`, `citext`. |
+| `0002` auth | `users`, `refresh_tokens` |
+| `0003` repositories + ingestion | `repositories`, `repository_versions`, `files`, `version_files`, `ingestion_jobs` |
+| `0004` parsing | `code_symbols`, `symbol_references`; `files.parse_status`, `files.parser_version`; `parsing` job stage |
+
+### Phase 2 tables
+
+| Table | Key columns | Constraints / indexes |
+|---|---|---|
+| `repositories` | `owner_id`, `external_id` (GitHub numeric id), `full_name`, `default_branch`, `active_version_id` | `UNIQUE (owner_id, provider, external_id)` (also serves owner lookups); `active_version_id` FK `ON DELETE SET NULL`, added with `ALTER TABLE` (circular reference) |
+| `repository_versions` | `commit_sha`, `status` (pending/ready/failed), counts, `stats` JSONB | `UNIQUE (repository_id, commit_sha)`; CHECK sha format and status |
+| `files` | bigint identity id, `path`, `blob_sha` (git object id), `language`, `size_bytes`, `line_count`, `content`, `skip_reason` | `UNIQUE (repository_id, path, blob_sha)`; CHECK `(content IS NULL) = (skip_reason IS NOT NULL)` |
+| `version_files` | `(version_id, file_id)` PK | index on `file_id` for reverse lookups / GC |
+| `ingestion_jobs` | `status`, `stage`, `attempts` (fencing token), `run_after`, `heartbeat_at`, progress counters, `error_code` | **partial unique** `(repository_id) WHERE status IN ('queued','running')`; `(repository_id, id)` for history; CHECKs on enums |
+
+### Phase 3 tables
+
+| Table | Key columns | Constraints / indexes |
+|---|---|---|
+| `code_symbols` | bigint identity id, `file_id`, `parent_id` (self FK), `kind`, `name`, `qualified_name`, line and byte ranges, `signature`, `docstring`, `extra` JSONB | CHECK kind, CHECK `1 <= start_line <= end_line`; `(file_id, start_line)` for outlines; GIN `gin_trgm_ops` on `name` for substring/fuzzy search; `(parent_id)` for the self-cascade |
+| `symbol_references` | `file_id`, `source_symbol_id` (enclosing symbol, NULL = file level), `kind` (import/call/inherit), `name` (last segment), `target` (as written), `line`, `extra` JSONB | CHECK kind; `(file_id)`, `(source_symbol_id)` |
+| `files` (new columns) | `parse_status` (parsed/partial/failed/NULL), `parser_version` smallint | CHECK status; CHECK both NULL or both set |
+
+Design notes:
+
+* **Parent ids before insert.** A batch's symbol ids are reserved with
+  `SELECT nextval(...) FROM generate_series(1, n)` so parent links are known before the single
+  multi-row insert. Relying on `INSERT ... RETURNING` order would work in practice but is not
+  guaranteed by PostgreSQL.
+* **`extra`, not `metadata`.** `metadata` is reserved by SQLAlchemy's declarative base; the API
+  still exposes the field as `metadata`.
+* **No index on `symbol_references.name` yet.** Its only consumer is graph resolution (Phase 9),
+  which will add the index together with the query that needs it.
+* **Trigram index is global, not per repository.** The GIN index finds candidate names across all
+  tenants, then the `version_files` join filters to one version. Fine at MVP scale; if it becomes
+  a hotspot, options are a composite `btree_gin (file_id, name)` index or partitioning (same
+  trade-off as filtered ANN in Phase 5).
+
+Why `files.id` is `bigint` and not UUID: it is the highest-volume table, referenced by
+`version_files` (and, later, symbols/chunks); 8-byte keys keep those indexes small, and file ids
+are never exposed alone in the API (always repository + path).
+
+Why `content` lives in Postgres: TOAST compresses large text transparently, and keeping source in
+the same database lets chunking/FTS read it transactionally. An object store becomes worthwhile
+only at much larger scale.
+
+### users
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | UUIDv7 (time-ordered, see ADR-013) |
+| `email` | citext UNIQUE | Case-insensitive uniqueness |
+| `password_hash` | text | argon2id encoded hash |
+| `display_name` | varchar(100) null | |
+| `is_active` | bool default true | Disabling locks the user out immediately |
+| `created_at`, `updated_at` | timestamptz default now() | Database clock |
+
+### refresh_tokens
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | UUIDv7 |
+| `user_id` | uuid FK users ON DELETE CASCADE, indexed | |
+| `family_id` | uuid, indexed | One family per login session; revoked as a unit |
+| `token_hash` | bytea(32) UNIQUE | SHA-256 of the opaque token; the raw token is never stored |
+| `expires_at` | timestamptz | |
+| `revoked_at` | timestamptz null | Set on rotation, logout or reuse detection |
+| `replaced_by_id` | uuid FK refresh_tokens ON DELETE SET NULL | Rotation chain, for auditing |
+| `created_at` | timestamptz default now() | |
+
+Index rationale: `token_hash` (unique) serves the refresh lookup; `family_id` serves
+"revoke all tokens of this session"; `user_id` serves the cascade delete and future "sessions" UI.
+
+Tables are introduced by the phase that first needs them, so every table ships with the code and
+tests that use it.
+
+## Target schema
+
+```mermaid
+erDiagram
+  users ||--o{ refresh_tokens : has
+  users ||--o{ repositories : owns
+  users ||--o{ conversations : has
+  repositories ||--o{ repository_versions : has
+  repositories ||--o{ ingestion_jobs : has
+  repositories ||--o{ files : contains
+  repository_versions ||--o{ version_files : includes
+  files ||--o{ version_files : "linked by"
+  files ||--o{ code_symbols : defines
+  files ||--o{ code_chunks : split_into
+  files ||--o{ symbol_references : emits
+  code_symbols ||--o{ code_symbols : parent_of
+  code_symbols ||--o{ code_chunks : covers
+  code_chunks ||--o{ chunk_embeddings : embedded_as
+  embedding_models ||--o{ chunk_embeddings : produced
+  repository_versions ||--o{ resolved_edges : has
+  code_symbols ||--o{ resolved_edges : "source/target"
+  conversations ||--o{ messages : has
+  messages ||--o{ message_citations : cites
+  code_chunks ||--o{ message_citations : "cited by"
+```
+
+| Table | Phase | Purpose |
+|---|---|---|
+| `users`, `refresh_tokens` | 1 | Accounts; hashed refresh tokens with rotation families |
+| `repositories` | 2 | Owned by a user; points to its `active_version_id` |
+| `repository_versions` | 2 | One row per indexed commit SHA |
+| `ingestion_jobs` | 2 | Job state machine (source of truth, not Celery's result backend) |
+| `files` | 2 | Content-addressed: unique `(repository_id, path, blob_sha)` |
+| `version_files` | 2 | Many-to-many link: which file rows make up a version |
+| `code_symbols` | 3 | Functions, classes, methods with line ranges and parent |
+| `symbol_references` | 3 | Raw, unresolved references emitted by a file (calls, imports, inheritance) |
+| `code_chunks` | 4 | Retrieval units with metadata and `tsvector` |
+| `embedding_models`, `chunk_embeddings` | 4 | Vectors keyed by `(chunk_id, model_id)` |
+| `conversations`, `messages`, `message_citations` | 6 | Chat history, pinned to a version |
+| `resolved_edges` | 9 | Per-version resolved graph, with `resolution` = static / heuristic / unresolved |
+
+## Key design points
+
+**Content addressing (ADR-004).** Symbols, chunks, embeddings and references hang off `files`
+rows identified by git blob SHA. An unchanged file in a new commit reuses its existing row, so
+incremental indexing is a set difference of hashes.
+
+**Tenant isolation.** Every query enters through `repositories.owner_id`. Public repositories are
+not shared across users in the MVP. Resources belonging to another user return 404.
+
+**Two-layer graph.** `symbol_references` is immutable per file; `resolved_edges` is computed per
+version because resolution depends on the other files in that version.
+
+## Constraints and cascades
+
+| Constraint | Purpose |
+|---|---|
+| `UNIQUE (owner_id, provider, gh_owner, gh_name)` on repositories | No duplicate connections |
+| `UNIQUE (repository_id, commit_sha)` on versions | Idempotent version creation |
+| `UNIQUE (repository_id, path, blob_sha)` on files | Content-addressing key |
+| Partial `UNIQUE (repository_id) WHERE status IN ('queued','running')` on jobs | At most one active job per repository |
+| `UNIQUE (file_id, start_line, end_line, kind)` on chunks | Idempotent retries |
+| `ON DELETE CASCADE` below `repositories` | Deleting a repository removes its data (run as a background job) |
+| `ON DELETE RESTRICT` on `embedding_models` | Cannot drop a model that still has vectors |
+| `CHECK` constraints for enum-like text columns | Easier to evolve than native ENUM types |
+
+## Indexing strategy
+
+| Index | Query served |
+|---|---|
+| `repositories (owner_id)` | Dashboard listing |
+| `files (repository_id, blob_sha)` | Incremental diff |
+| `version_files (file_id)` | Garbage collection reverse lookup |
+| `code_symbols (file_id, start_line)`, GIN trigram on `name` | File outline; symbol substring / fuzzy identifier match |
+| GIN on `code_chunks.tsv` | Full-text search |
+| HNSW partial expression index per embedding model | Approximate nearest neighbour search |
+| `resolved_edges (version_id, source_symbol_id)` and `(version_id, target_symbol_id)` | Outgoing / incoming traversal |
+| `messages (conversation_id, created_at)` | Keyset pagination of chat history |
+
+Known risk: filtered ANN recall (HNSW filters *after* the index scan). Mitigations, in order:
+pgvector iterative scans, larger `ef_search`, partitioning by repository. To be measured in Phase 5.
+
+## Migration strategy
+
+* Alembic, one migration per schema change; autogenerate output is always reviewed.
+* Constraint names are deterministic (naming convention in `app/infra/db.py`) so later migrations
+  can reference them.
+* Breaking changes use expand / migrate / contract across releases.
+* Large indexes use `CREATE INDEX CONCURRENTLY` in an autocommit block.
+* Migrations run as a one-shot job before the API starts (Compose `migrate` service), never inside
+  API startup, to avoid races between replicas.
+* CI runs `upgrade head -> downgrade base -> upgrade head` and `alembic check` (model drift).

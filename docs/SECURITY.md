@@ -1,0 +1,87 @@
+# Security
+
+**Core principle:** repository contents are untrusted input. They are never executed, never
+treated as instructions, and always sanitized before rendering.
+
+## Implemented (Phase 0)
+
+| Control | Where |
+|---|---|
+| No hardcoded secrets; config from env; `.env` gitignored | `app/core/config.py`, `.gitignore` |
+| App refuses to start in production with a default/short secret or wildcard CORS | `Settings._reject_insecure_production_config` |
+| `SecretStr` keeps secrets out of `repr()` and logs | `app/core/config.py` |
+| Log redaction of secret-like keys (password, token, api_key, ...) | `app/core/logging.py` |
+| Client request ids validated (no log injection) | `app/core/middleware.py` |
+| Errors never leak exception details or stack traces; validation errors do not echo input | `app/core/errors.py` |
+| CORS allow-list, explicit methods and headers | `app/main.py` |
+| OpenAPI docs disabled in production | `app/main.py` |
+| Per-connection `statement_timeout` | `app/infra/db.py` |
+| Container runs as a non-root user | `backend/Dockerfile` |
+| CI token is read-only (`permissions: contents: read`) | `.github/workflows/ci.yml` |
+
+## Implemented (Phase 1: authentication)
+
+| Threat | Control | Where |
+|---|---|---|
+| Offline password cracking after a DB leak | argon2id (memory-hard), per-hash salt, automatic re-hash on login when parameters change | `app/core/security.py` |
+| Event-loop stalls from slow hashing | Hashing runs in a thread pool | `app/core/security.py` |
+| Hash-DoS with huge passwords | Password length capped at 128 | `app/modules/auth/schemas.py` |
+| User enumeration via login | Same error for unknown email / wrong password; dummy hash verification equalizes timing | `AuthService.authenticate` |
+| JWT forgery / algorithm confusion | Algorithm pinned to HS256; `iss`, `aud`, `exp`, `type` required and checked | `decode_access_token` |
+| Refresh-token theft | Opaque 256-bit tokens, stored only as SHA-256; HttpOnly + SameSite=Strict + path-scoped cookie; rotation with reuse detection revoking the whole family | `auth/service.py`, `auth/router.py` |
+| Race between concurrent refreshes | `SELECT ... FOR UPDATE` on the token row | `AuthService.refresh` |
+| CSRF on cookie-authenticated endpoints | SameSite=Strict + required `X-Requested-With` header (forces CORS preflight) | `require_csrf_header` |
+| Disabled/deleted accounts keeping access | User re-loaded on every request; refresh revokes family for inactive users | `get_current_user` |
+| Brute force / credential stuffing | Sliding-window limits per IP and per target account (atomic Lua in Redis) | `app/infra/rate_limit.py` |
+| Duplicate accounts by case ("A@x" vs "a@x") | `citext` unique constraint | `users.email` |
+| Tokens cached by proxies/browsers | `Cache-Control: no-store` on token responses | `auth/router.py` |
+
+Accepted trade-offs (revisit later):
+
+* **Registration reveals whether an email exists** (`409 email_taken`). Removing this requires
+  email verification flows; mitigated by the register rate limit.
+* **Rate limiter fails open** when Redis is down (availability over strictness), logged at ERROR.
+* **Expired refresh tokens are not yet purged**; a periodic cleanup job arrives with Celery (Phase 2).
+
+## Implemented (Phase 2: ingestion)
+
+| Threat | Control | Where |
+|---|---|---|
+| SSRF via submitted URL | URL parsed to `(owner, name)` and validated against GitHub naming rules; credentials/ports/other hosts rejected; all outbound URLs built server-side | `parse_github_url` |
+| SSRF via redirects | httpx request hook allows only `https` to `api.github.com` and `codeload.github.com`, checked on every hop; max 3 redirects | `GitHubClient._enforce_allowed_host` |
+| Token leakage | Authorization header dropped by httpx on cross-origin redirects (tested); token optional, from env only | `GitHubClient` |
+| Path traversal / symlink attacks | Archive is **never extracted to disk**; members read in memory; absolute paths, `..`, `.`, empty segments, links, devices, FIFOs skipped; file paths are DB keys only | `archive.py` |
+| Tar / gzip bombs | Caps on compressed download (while streaming), total uncompressed bytes (from headers, before reading), entry count, per-file kept bytes, path length | `archive.py`, `github.py`, settings |
+| Truncated/corrupt archives | gzip CRC + length trailer verified (tarfile's own stream mode does not) | `iter_archive` |
+| Oversized repositories | GitHub-reported size checked at connect and again before download; per-user repository quota | `RepositoryService`, pipeline |
+| Repository code execution | None: no hooks, builds, installs or interpreters are run on repository content | by design |
+| Cross-tenant access | All repository/job/file queries scoped by `owner_id`; other users' resources return 404 | `RepositoryService` |
+| Malformed content in DB | NUL-containing files classified binary; non-UTF-8 not stored as text | `filters.py` |
+
+## Implemented (Phase 3: parsing)
+
+| Threat | Control | Where |
+|---|---|---|
+| Parser CPU exhaustion (pathological input) | Per-file wall-clock budget enforced inside tree-sitter (progress callback) and during the tree walk; timed-out files are stored as `failed` | `TreeSitterAdapter.parse` |
+| Stack exhaustion (deeply nested code) | Iterative tree walk (explicit stack), never recursive; tested with 3000 nesting levels | `base.py` |
+| Row explosion (generated or hostile files) | Caps on symbols and references per file (`partial` when hit); strings (names, signatures, docstrings, targets) length-capped | `Collector`, settings |
+| One bad file failing the whole repository | Adapter exceptions are caught per file and recorded as `failed` with the parser version, so the same blob is not retried forever | `stage.parse_file` |
+| Repository code execution | Still none: tree-sitter only builds a syntax tree; imports are recorded as text, never resolved against the filesystem or executed | by design |
+| SQL wildcard injection in search | `%`, `_`, `\` in user input escaped before `ILIKE` (bound parameter, never string-built SQL) | `escape_like` |
+| Cross-tenant access | Symbol endpoints go through `RepositoryService.get_owned` + version resolution; tested 404 for other users | `SymbolService` |
+
+## Planned
+
+| Threat | Mitigation | Phase |
+|---|---|---|
+| Resource exhaustion (later stages) | Token budgets, embedding batch caps, LLM rate limits | 4-6 |
+| Prompt injection | Repo text only inside delimited context blocks; system prompt treats it as data; no tools in MVP; server-side citation validation; adversarial fixtures | 6 |
+| XSS via rendered code/answers | `rehype-sanitize`, CSP, no `dangerouslySetInnerHTML` | 7 |
+| Cross-tenant leakage | All retrieval requires an ownership-checked `version_id`; cross-tenant tests; optional Postgres RLS | 2-11 |
+| Private repo tokens | GitHub App, envelope-encrypted tokens, never logged | 11 |
+| Code execution | Not performed. If ever added: isolated, resource-limited containers without network | n/a |
+
+## Reporting
+
+This is a portfolio project; report issues via GitHub issues (no sensitive details) or privately
+to the maintainer.

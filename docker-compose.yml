@@ -1,0 +1,73 @@
+# Local development stack.
+#   docker compose up -d db redis       -> infrastructure only (run the API on the host)
+#   docker compose up --build           -> everything, migrations applied automatically
+name: repolens
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: repolens
+      POSTGRES_PASSWORD: repolens # local-only credential; production uses a secret store
+      POSTGRES_DB: repolens
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U repolens -d repolens"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot job: apply migrations before the API starts. Running migrations
+  # inside API startup would race when several API replicas boot at once.
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: &backend-env
+      REPOLENS_ENV: local
+      REPOLENS_LOG_JSON: "true"
+      REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@db:5432/repolens
+      REPOLENS_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    build: ./backend
+    environment: *backend-env
+    ports: ["8000:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: ./backend
+    command: ["celery", "-A", "app.worker", "worker", "--loglevel=INFO", "--concurrency=2"]
+    environment: *backend-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  # Exactly one beat instance: it schedules the stale-job sweeper and token cleanup.
+  beat:
+    build: ./backend
+    command: ["celery", "-A", "app.worker", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    environment: *backend-env
+    depends_on:
+      redis: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:

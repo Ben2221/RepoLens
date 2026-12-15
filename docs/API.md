@@ -1,0 +1,111 @@
+# API
+
+Interactive OpenAPI docs: `http://localhost:8000/docs` (disabled in production).
+Versioned endpoints live under `/api/v1`. Infrastructure endpoints (`/health/*`) are unversioned.
+
+## Conventions
+
+* **Errors:** RFC 9457 `application/problem+json`:
+  ```json
+  {"type": "about:blank", "title": "Resource not found", "status": 404,
+   "code": "not_found", "detail": "...", "request_id": "3f9c..."}
+  ```
+  Clients should switch on `code`, not on `title` or `detail`. Validation errors (422) include an
+  `errors` list of `{loc, msg, type}` and never echo submitted values.
+* **Request id:** every response carries `X-Request-ID`. A client-supplied id is kept if it matches
+  `[A-Za-z0-9._-]{1,64}`; otherwise a new one is generated.
+* **Ownership:** another user's resource returns 404, not 403, so its existence is not revealed.
+* **Pagination:** cursor (keyset) based: `?cursor=&limit=`. (from Phase 1)
+* **Async work:** job-creating endpoints return `202` with a `job_id` and accept an
+  `Idempotency-Key` header. (from Phase 2)
+
+## Implemented endpoints
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/health/live` | `200 {"status":"ok"}`. Never touches dependencies. |
+| GET | `/health/ready` | `200` or `503` with `{"status", "checks": {"postgres","redis"}}` |
+| POST | `/api/v1/auth/register` | `201 UserOut`; `409 email_taken`; `422`; `429` |
+| POST | `/api/v1/auth/login` | `200 TokenResponse` + refresh cookie; `401 invalid_credentials` / `account_disabled`; `429` |
+| POST | `/api/v1/auth/refresh` | `200 TokenResponse` + rotated cookie; `401 missing_refresh_token` / `invalid_refresh_token` / `refresh_token_expired` / `refresh_token_reused`; `403 csrf_header_missing` |
+| POST | `/api/v1/auth/logout` | `204`, cookie cleared, session (token family) revoked; `403 csrf_header_missing` |
+| GET | `/api/v1/me` | `200 UserOut`; `401 missing_token` / `invalid_token` / `token_expired` |
+
+### Auth model
+
+```
+POST /auth/login  {email, password}
+  -> 200 {"access_token": "<JWT>", "token_type": "bearer", "expires_in": 900}
+     Set-Cookie: repolens_refresh=<opaque>; HttpOnly; SameSite=Strict; Path=/api/v1/auth
+```
+
+* Send the access token as `Authorization: Bearer <JWT>` on every protected call. It expires in
+  15 minutes (configurable).
+* The refresh token lives only in an `HttpOnly` cookie scoped to `/api/v1/auth`. JavaScript never
+  sees it.
+* `/auth/refresh` and `/auth/logout` require the header `X-Requested-With` (any value) as a CSRF
+  defence in addition to `SameSite=Strict`.
+* Every refresh **rotates** the token. Presenting an already-used refresh token revokes the whole
+  session (`refresh_token_reused`); the client must log in again.
+* Clients should serialize refreshes (one in flight at a time), otherwise two tabs refreshing
+  simultaneously will trip reuse detection.
+
+### Rate limits (sliding window, per key)
+
+| Endpoint | Key | Default |
+|---|---|---|
+| register | client IP | 5 / hour |
+| login | client IP | 20 / minute |
+| login | target email (case-insensitive) | 5 / 15 minutes |
+| refresh | client IP | 60 / minute |
+
+Exceeded limits return `429 rate_limited` with a `Retry-After` header (seconds).
+
+### Repositories and jobs (Phase 2)
+
+All require `Authorization: Bearer`. Another user's repository or job is a `404`.
+
+| Method | Path | Response |
+|---|---|---|
+| POST | `/api/v1/repositories` `{url}` | `202 {repository, job}`; `404 repository_not_found`; `409 repository_already_connected`; `403 repository_quota_exceeded`; `422 invalid_repository_url` / `private_repository_unsupported` / `repository_too_large`; `503 github_*` (+ `Retry-After`) |
+| GET | `/api/v1/repositories?cursor=&limit=` | `Page[RepositoryOut]`, newest first |
+| GET | `/api/v1/repositories/{id}` | `RepositoryOut` with `active_version` and `latest_job` |
+| DELETE | `/api/v1/repositories/{id}` | `204` (cascades to versions, files, jobs) |
+| POST | `/api/v1/repositories/{id}/sync` | `202 JobOut`; `409 job_already_active` |
+| GET | `/api/v1/repositories/{id}/jobs?cursor=&limit=` | `Page[JobOut]` |
+| GET | `/api/v1/jobs/{id}` | `JobOut`: `status`, `stage` (`queued`, `resolving`, `downloading`, `processing`, `parsing`, `finalizing`, `done`), `attempts`, `files_processed`, `bytes_downloaded`, `error_code` |
+| GET | `/api/v1/repositories/{id}/tree?version=` | Flat sorted list of `{path, language, size_bytes, line_count, skip_reason}`; `409 repository_not_ready` |
+| GET | `/api/v1/repositories/{id}/files?path=&version=` | File metadata + `content` (null when skipped); `404 file_not_found` |
+| GET | `/api/v1/repositories/{id}/languages?version=` | Per-language files/bytes/lines + skip counters |
+
+`version` defaults to the repository's active (latest successfully indexed) version.
+
+Job lifecycle: `queued -> running -> succeeded | failed`. Transient failures (GitHub 5xx,
+rate limits, network) return to `queued` with backoff; `error_code` shows the last error.
+Clients poll `GET /jobs/{id}` (SSE streaming is planned with the frontend, Phase 7).
+
+`skip_reason` values: `binary`, `too_large`, `generated`, `non_utf8`, `excluded`, `file_limit`.
+
+### Symbols (Phase 3)
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/v1/repositories/{id}/symbols/outline?path=&version=` | `{path, language, parse_status, commit_sha, symbols[]}` in document order; each symbol has `id`, `parent_id` (build the tree client-side), `kind`, `name`, `qualified_name`, `start_line`, `end_line`, `signature`, `docstring`, `metadata`. `404 file_not_found` |
+| GET | `/api/v1/repositories/{id}/symbols?q=&kind=&limit=&version=` | `{version_id, items[]}`: symbols whose name contains `q` (case-insensitive, 2-100 chars, `%`/`_` literal), ranked exact > prefix > shorter name; each item adds `path`, `language`. `kind` is one of the symbol kinds below; `limit` 1-100 (default 20) |
+
+`kind` values: `class`, `interface`, `struct`, `enum`, `type_alias`, `function`, `method`,
+`constructor`, `namespace`, `macro`. `parse_status`: `parsed`, `partial` (syntax errors or a
+per-file cap hit: results are what tree-sitter recognised), `failed` (timeout or adapter error:
+no symbols), or `null` (language not parsed). `GET /files` also returns `parse_status`.
+
+Search is intentionally simple (substring + ranking) and not paginated: it is a "go to symbol"
+lookup. Fuzzy/semantic ranking arrives with hybrid retrieval in Phase 5.
+
+## Planned endpoints
+
+| Method | Path | Phase |
+|---|---|---|
+| GET | `/api/v1/jobs/{id}/events` (SSE) | 7 |
+| POST | `/api/v1/repositories/{id}/search` | 5 |
+| POST/GET/DELETE | `/api/v1/conversations[/{id}]`, `/conversations/{id}/messages` (SSE) | 6 |
+| GET | `/api/v1/repositories/{id}/graph/symbols/{sid}`, `/graph/modules`, `/graph/impact/{sid}` | 9 |

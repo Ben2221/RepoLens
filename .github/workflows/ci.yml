@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend-quality:
+    name: Backend lint + types + unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.0"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest -m "not integration"
+
+  backend-integration:
+    name: Backend integration tests (Postgres + pgvector, Redis)
+    runs-on: ubuntu-latest
+    needs: backend-quality
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: repolens
+          POSTGRES_PASSWORD: repolens
+          POSTGRES_DB: repolens_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U repolens -d repolens_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      REPOLENS_ENV: test
+      REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@localhost:5432/repolens_test
+      REPOLENS_TEST_DATABASE_URL: postgresql+asyncpg://repolens:repolens@localhost:5432/repolens_test
+      REPOLENS_REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.0"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Migration round-trip + integration tests
+        run: uv run pytest -m integration
+      - name: Detect model/migration drift
+        run: uv run alembic upgrade head && uv run alembic check
+
+  docker-build:
+    name: Backend image builds
+    runs-on: ubuntu-latest
+    needs: backend-quality
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t repolens-backend:ci backend

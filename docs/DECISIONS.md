@@ -1,0 +1,184 @@
+# Architecture Decision Records
+
+Format: context, decision, alternatives, consequences. Status is Accepted unless noted.
+
+## ADR-001: Modular monolith
+
+* **Context:** Single developer/team, one database, no independent scaling needs.
+* **Decision:** One FastAPI app + one worker image from the same codebase, organized as feature modules.
+* **Alternatives:** Microservices (network failures, distributed transactions, ops overhead for no current benefit).
+* **Consequences:** Simple deploy and debugging; boundaries enforced by convention and review.
+
+## ADR-002: PostgreSQL + pgvector as the only datastore
+
+* **Context:** Need relational data, full-text search, vectors and a graph with tenant-scoped joins.
+* **Decision:** PostgreSQL 16 with pgvector, pg_trgm, citext. Graph edges in relational tables.
+* **Alternatives:** Dedicated vector DB (Qdrant/Weaviate) - second system to keep consistent;
+  Neo4j - unjustified at this scale; graph traversals are bounded-depth recursive CTEs.
+* **Consequences:** Transactions span vectors and metadata; filtered-ANN recall must be measured.
+
+## ADR-003: Celery + Redis for background jobs; job state in Postgres
+
+* **Context:** Ingestion is long-running, must be retryable and observable.
+* **Decision:** Celery with a Redis broker. Postgres `ingestion_jobs` is the source of truth;
+  duplicate execution prevented by a partial unique index + advisory lock + idempotent steps.
+* **Alternatives:** arq (async-native, smaller ecosystem); Postgres `SKIP LOCKED` queue (fewer
+  moving parts, very defensible). Celery chosen per project brief and ecosystem maturity.
+* **Consequences:** Workers use sync SQLAlchemy; Windows hosts run workers in containers.
+
+## ADR-004: Content-addressed file storage
+
+* **Context:** Incremental re-indexing must avoid reprocessing unchanged files.
+* **Decision:** `files` keyed by `(repository_id, path, git_blob_sha)`; versions link to files via
+  `version_files`. Symbols/chunks/embeddings attach to `files`.
+* **Alternatives:** Per-version copies (simple, but re-index = full reprocess); diff via the GitHub
+  compare API (network-dependent, truncation limits).
+* **Consequences:** Incremental indexing becomes a hash set difference; old versions stay
+  queryable; retrieval needs one extra join.
+
+## ADR-005: Async API engine, sync worker engine
+
+* **Decision:** asyncpg for FastAPI; psycopg 3 (sync) for Alembic and Celery.
+* **Why:** Non-blocking request handling; avoids running asyncio inside Celery tasks.
+
+## ADR-006: RFC 9457 problem details for all errors
+
+* **Decision:** Every error is `application/problem+json` with a stable `code` and the `request_id`.
+* **Why:** One client-side error path; codes are a stable contract while messages can change.
+
+## ADR-007: Pure ASGI middleware for request context
+
+* **Decision:** Request-id/access-log middleware implemented as raw ASGI, not `BaseHTTPMiddleware`.
+* **Why:** `BaseHTTPMiddleware` interferes with streaming responses (needed for SSE answers) and
+  adds per-request overhead.
+
+## ADR-008: Liveness vs readiness
+
+* **Decision:** `/health/live` never checks dependencies; `/health/ready` checks Postgres and Redis
+  concurrently with a timeout.
+* **Why:** A database outage should take instances out of rotation, not restart them in a loop.
+
+## ADR-009: Migrations as a one-shot job
+
+* **Decision:** Alembic runs in a dedicated `migrate` container before the API starts.
+* **Why:** Running migrations on API startup races when multiple replicas boot simultaneously.
+
+## ADR-013: UUIDv7 primary keys
+
+* **Context:** Need non-enumerable, globally unique IDs that also index well.
+* **Decision:** UUIDv7 (RFC 9562), generated in the app (`app/shared/ids.py`).
+* **Alternatives:** bigserial (enumerable in URLs, leaks volume); uuid4 (random inserts fragment
+  the B-tree index and hurt cache locality).
+* **Consequences:** Insert locality close to a sequence; creation time is embedded in the id
+  (acceptable: not sensitive here).
+
+## ADR-014: Access JWT + rotating opaque refresh token
+
+* **Decision:** 15-minute HS256 access JWT in the `Authorization` header; 14-day opaque refresh
+  token in an HttpOnly, SameSite=Strict, path-scoped cookie; rotation on every use with
+  family-wide revocation on reuse.
+* **Alternatives:** Server-side sessions in Redis (simple revocation, but a lookup on every call
+  and cookie auth on every endpoint, so CSRF exposure everywhere); long-lived JWT only (cannot be
+  revoked); refresh token in localStorage (stealable by any XSS).
+* **Consequences:** Only two endpoints are cookie-authenticated (CSRF surface is small); the
+  frontend must serialize refresh calls; the user row is still loaded per request so
+  deactivation is immediate.
+
+## ADR-015: Sliding-window-log rate limiter in Redis (Lua)
+
+* **Decision:** Exact sliding window via a sorted set, executed atomically in Lua using Redis
+  `TIME`. Fails open if Redis is unavailable.
+* **Alternatives:** Fixed window (2x burst at boundaries); token bucket/GCRA (O(1) memory, better
+  for high-volume API limits, likely added for Phase 6 LLM endpoints); in-process limiter (wrong
+  with multiple API instances).
+* **Consequences:** O(limit) memory per key, fine for small auth limits.
+
+## ADR-016: Job execution via lease + fencing token
+
+* **Context:** Celery delivers at-least-once (acks_late); workers can crash or stall mid-job.
+* **Decision:** Claim with a compare-and-set `UPDATE` (from `queued`, or from `running` with an
+  expired heartbeat lease). The incremented `attempts` value is a fencing token required by every
+  subsequent job write. Heartbeats every batch / 10 s of download.
+* **Alternatives:** Postgres advisory locks (released automatically if the connection dies, but
+  tie a connection up for the whole job and cannot fence a stalled-but-connected worker);
+  Celery-only state (lost on broker failure, no single source of truth).
+* **Consequences:** Duplicate deliveries are no-ops; a crashed worker's job is taken over after
+  the lease; a zombie worker cannot corrupt the newer attempt.
+
+## ADR-017: Jobs table as outbox + sweeper
+
+* **Context:** Committing a job row and publishing to Redis are two non-atomic writes.
+* **Decision:** Commit first, publish second, log publish failures. A beat task re-publishes
+  queued jobs older than `job_requeue_after_s` and running jobs with expired leases.
+* **Alternatives:** Full transactional outbox table + relay (more moving parts for the same
+  guarantee here, because the jobs table already records intent).
+* **Consequences:** Worst case a lost message delays a job by about 2 minutes.
+
+## ADR-018: Stream archives in memory, never extract
+
+* **Decision:** Read `.tar.gz` members sequentially from a `GzipFile` stream; keep content in memory
+  only up to `max_file_bytes`; never write members to disk.
+* **Why:** Eliminates the path traversal / symlink / device-file class of extraction bugs entirely
+  instead of defending against each one; bounded memory; and `GzipFile` verifies the CRC trailer,
+  which `tarfile`'s `r|gz` mode does not (found by a failing test).
+
+## ADR-019: GitHub metadata check on connect, everything else in the worker
+
+* **Decision:** `POST /repositories` makes exactly one GitHub call (repository metadata) so the
+  user gets an immediate 404 / private / too-large error; commit resolution and download happen in
+  the worker.
+* **Trade-off:** One external call on the request path (bounded by a timeout, mapped to 503 on
+  failure) in exchange for much better UX than a job that fails seconds later.
+
+## ADR-020: Tree-sitter with one scoped walk per file (not queries, not LSP)
+
+* **Context:** Need definitions, imports, calls and inheritance for 6 languages, robust to broken
+  code, without executing or building anything.
+* **Decision:** tree-sitter grammars (Python packages, no compilation step) and one iterative
+  depth-first walk per file carrying the enclosing-symbol *scope*; each language implements a
+  single `visit` hook.
+* **Alternatives:** tree-sitter `.scm` queries (declarative and fast for "find all X", but nesting
+  context such as method-vs-function and qualified names needs a walk anyway); language servers /
+  compilers (precise types, but need builds, dependencies and per-language toolchains: slow and an
+  execution risk); regex (breaks on nesting and strings).
+* **Consequences:** O(nodes) per file, error-tolerant (`partial` instead of failing), unit-testable
+  with source strings. Names are syntactic: no type inference, so `obj.save()` is recorded as
+  text and resolved heuristically later (Phase 9). C/C++ macros are not expanded.
+
+## ADR-021: Versioned parse results on content-addressed files
+
+* **Context:** Content addressing (ADR-004) reuses a file's results forever, but adapters will
+  improve.
+* **Decision:** `files.parser_version` stores which adapter version produced the rows. "Needs
+  parsing" = `parser_version IS DISTINCT FROM current`. Re-parse replaces a file's rows in one
+  transaction. Even a sync of an unchanged commit re-parses outdated files.
+* **Alternatives:** Global re-index on deploy (wasteful, operationally manual); results keyed by
+  `(blob_sha, parser_version)` with both kept (allows A/B comparison, doubles storage).
+* **Consequences:** Upgrades are incremental and per language; the stage is resumable because the
+  progress marker *is* the data (no separate checkpoint table).
+
+## ADR-022: Parse outside transactions, write per batch under the job fence
+
+* **Decision:** CPU-bound parsing runs with no open transaction; each batch of 50 files is then
+  written in one short transaction that first performs the fenced job update (ADR-016).
+* **Why:** Holding a transaction (and the job row lock) during seconds of CPU work would block the
+  sweeper and API reads of the job; writing under the fence means a worker that lost its lease
+  cannot write symbols.
+* **Consequences:** A crash loses at most one batch of work. While a same-commit re-parse runs,
+  readers of the active version see each file's old or new symbols, never a mix within a file.
+
+## ADR-010: Tarball download instead of git clone (Phase 2, accepted in planning)
+
+* **Decision:** Stream the GitHub tarball with size caps; compute git blob SHAs locally.
+* **Why:** No git hooks/config attack surface, no git binary dependency, streaming caps.
+
+## ADR-011: Hybrid retrieval with Reciprocal Rank Fusion (Phase 5, accepted in planning)
+
+* **Decision:** Fuse vector, full-text and symbol-trigram rankings with RRF (`sum 1/(k + rank)`).
+* **Why:** Scores from different retrievers are not comparable; RRF needs no calibration.
+
+## ADR-012: Server-side citation validation (Phase 6, accepted in planning)
+
+* **Decision:** The LLM cites opaque context ids (`[C3]`); the server maps them to paths/lines and
+  drops ids not present in the context.
+* **Why:** The model never writes file paths, so it cannot invent them.

@@ -1,0 +1,121 @@
+"""Typed application configuration.
+
+All configuration comes from environment variables (prefix ``REPOLENS_``) or a
+local ``.env`` file. Nothing secret is hardcoded: the only default for
+``secret_key`` is an obviously-insecure placeholder that is *rejected* outside
+local/test environments.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INSECURE_SECRET = "change-me-in-production"  # noqa: S105 - sentinel, rejected in production
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="REPOLENS_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    env: Literal["local", "test", "production"] = "local"
+    app_name: str = "RepoLens"
+    api_prefix: str = "/api/v1"
+
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_json: bool = True
+
+    secret_key: SecretStr = SecretStr(_INSECURE_SECRET)
+
+    database_url: str = "postgresql+asyncpg://repolens:repolens@localhost:5432/repolens"
+    db_pool_size: int = Field(default=10, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
+    db_statement_timeout_ms: int = Field(default=30_000, ge=100)
+
+    redis_url: str = "redis://localhost:6379/0"
+
+    cors_origins: list[str] = ["http://localhost:5173"]
+
+    readiness_timeout_s: float = Field(default=2.0, gt=0, le=30)
+
+    # --- Auth -----------------------------------------------------------------
+    jwt_issuer: str = "repolens"
+    jwt_audience: str = "repolens-api"
+    access_token_ttl_s: int = Field(default=15 * 60, ge=60, le=24 * 3600)
+    refresh_token_ttl_s: int = Field(default=14 * 24 * 3600, ge=3600)
+
+    # --- Rate limits (requests per window) --------------------------------------
+    rate_limit_enabled: bool = True
+    rl_login_per_ip: int = 20  # per minute
+    rl_login_per_email: int = 5  # per 15 minutes
+    rl_register_per_ip: int = 5  # per hour
+    rl_refresh_per_ip: int = 60  # per minute
+
+    # --- GitHub -------------------------------------------------------------------
+    github_api_url: str = "https://api.github.com"
+    # Optional: raises GitHub's limit from 60 to 5000 requests/hour. Read-only,
+    # no scopes needed for public repositories.
+    github_token: SecretStr | None = None
+    github_timeout_s: float = Field(default=20.0, gt=0)
+
+    # --- Ingestion limits (defence against huge or hostile repositories) ---------
+    max_repositories_per_user: int = Field(default=25, ge=1)
+    max_repo_size_kb: int = Field(default=500_000, ge=1)  # GitHub-reported size
+    max_download_bytes: int = Field(default=300 * 1024 * 1024, ge=1)  # compressed
+    max_uncompressed_bytes: int = Field(default=1024 * 1024 * 1024, ge=1)
+    max_archive_entries: int = Field(default=100_000, ge=1)
+    max_indexed_files: int = Field(default=30_000, ge=1)
+    max_file_bytes: int = Field(default=1024 * 1024, ge=1)  # larger files: tree only
+    max_path_length: int = Field(default=1024, ge=16)
+
+    # --- Parsing (per file; a pathological file is marked failed/partial) -------
+    parse_timeout_s: float = Field(default=5.0, gt=0, le=60)
+    parse_batch_files: int = Field(default=50, ge=1, le=1000)
+    max_symbols_per_file: int = Field(default=5_000, ge=1)
+    max_references_per_file: int = Field(default=20_000, ge=1)
+
+    # --- Background jobs -------------------------------------------------------------
+    job_lease_s: int = Field(default=300, ge=30)  # a running job must heartbeat within this
+    job_max_attempts: int = Field(default=3, ge=1)
+    job_requeue_after_s: int = Field(default=120, ge=10)  # sweeper re-enqueues stuck jobs
+    celery_task_time_limit_s: int = Field(default=1800, ge=60)
+    celery_always_eager: bool = False  # tests only: run tasks inline
+
+    @property
+    def cookie_secure(self) -> bool:
+        """Secure cookies everywhere except plain-http local development/tests."""
+        return self.env == "production"
+
+    @property
+    def sync_database_url(self) -> str:
+        """Same database, synchronous driver (psycopg 3).
+
+        Used by Alembic and (later) Celery workers, which run synchronous code.
+        """
+        return self.database_url.replace("+asyncpg", "+psycopg", 1)
+
+    @model_validator(mode="after")
+    def _reject_insecure_production_config(self) -> Settings:
+        if self.env == "production":
+            secret = self.secret_key.get_secret_value()
+            if secret == _INSECURE_SECRET or len(secret) < 32:
+                raise ValueError(
+                    "REPOLENS_SECRET_KEY must be set to a random value of at least "
+                    "32 characters in production"
+                )
+            if "*" in self.cors_origins:
+                raise ValueError("Wildcard CORS origin is not allowed in production")
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Process-wide settings singleton (cached; override in tests via DI)."""
+    return Settings()

@@ -1,0 +1,293 @@
+"""JavaScript / TypeScript adapter (one class, three grammars).
+
+TypeScript's grammar is a superset of JavaScript's, so the same visitor
+serves ``javascript`` (also JSX), ``typescript`` and ``tsx``; TS-only node
+types simply never occur in JS trees.
+
+Symbols: function declarations, classes, methods, class fields and variables
+initialised with a function (``const f = () => ...`` -- the dominant style in
+modern JS), and for TS interfaces, type aliases, enums and namespaces.
+
+References: ES imports, re-exports (``export {x} from "y"``), CommonJS
+``require("x")`` and dynamic ``import("x")``; calls and ``new``; ``extends``
+and ``implements``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import tree_sitter as ts
+import tree_sitter_javascript as tsjs
+import tree_sitter_typescript as tsts
+
+from app.modules.parsing.base import (
+    Collector,
+    Scope,
+    TreeSitterAdapter,
+    leading_comment,
+    node_text,
+)
+from app.modules.parsing.types import ReferenceKind, SymbolKind
+
+_CALLEE_TYPES = frozenset({"identifier", "member_expression"})
+_FUNCTION_VALUES = frozenset(
+    {"arrow_function", "function_expression", "function", "generator_function"}
+)
+_CLASS_TYPES = frozenset({"class_declaration", "abstract_class_declaration"})
+_SIMPLE = {
+    "interface_declaration": SymbolKind.INTERFACE,
+    "type_alias_declaration": SymbolKind.TYPE_ALIAS,
+    "enum_declaration": SymbolKind.ENUM,
+    "internal_module": SymbolKind.NAMESPACE,
+}
+
+
+class JavaScriptAdapter(TreeSitterAdapter):
+    version = 1
+
+    def __init__(self, language: ts.Language, languages: frozenset[str]) -> None:
+        super().__init__(language)
+        self.languages = languages
+
+    @classmethod
+    def javascript(cls) -> JavaScriptAdapter:
+        return cls(ts.Language(tsjs.language()), frozenset({"javascript"}))
+
+    @classmethod
+    def typescript(cls) -> JavaScriptAdapter:
+        return cls(ts.Language(tsts.language_typescript()), frozenset({"typescript"}))
+
+    @classmethod
+    def tsx(cls) -> JavaScriptAdapter:
+        return cls(ts.Language(tsts.language_tsx()), frozenset({"typescript"}))
+
+    def visit(self, node: ts.Node, scope: Scope, out: Collector) -> Scope:
+        t = node.type
+        if t in ("function_declaration", "generator_function_declaration"):
+            return self._def(SymbolKind.FUNCTION, node, scope, out)
+        if t in _CLASS_TYPES:
+            idx = self._def(SymbolKind.CLASS, node, scope, out)
+            if idx is not None and idx != scope:  # a symbol was created
+                self._heritage(node, idx, out)
+            return idx
+        if t in _SIMPLE:
+            idx = self._def(_SIMPLE[t], node, scope, out)
+            if t == "interface_declaration":
+                for clause in node.named_children:
+                    if clause.type == "extends_type_clause":
+                        for base in clause.named_children:
+                            out.add_reference(ReferenceKind.INHERIT, _type_name(base), base, idx)
+            return idx
+        if t in ("method_definition", "method_signature", "abstract_method_signature"):
+            name = node_text(node.child_by_field_name("name"))
+            kind = SymbolKind.CONSTRUCTOR if name == "constructor" else SymbolKind.METHOD
+            meta: dict[str, Any] = {}
+            if t != "method_definition":
+                meta["declaration"] = True
+            for child in node.children:
+                if child.type in ("get", "set", "static", "async"):
+                    meta[child.type] = True
+            return self._def(kind, node, scope, out, metadata=meta)
+        if t in ("field_definition", "public_field_definition"):
+            value = node.child_by_field_name("value")
+            if value is not None and value.type in _FUNCTION_VALUES:
+                name_node = node.child_by_field_name("name") or node.child_by_field_name("property")
+                return self._def(
+                    SymbolKind.METHOD, node, scope, out, name_node=name_node, body=value
+                )
+        elif t == "variable_declarator":
+            value = node.child_by_field_name("value")
+            name_node = node.child_by_field_name("name")
+            if (
+                value is not None
+                and value.type in _FUNCTION_VALUES
+                and name_node is not None
+                and name_node.type == "identifier"
+            ):
+                # Range: the whole `const f = ...;` statement when it declares one thing.
+                decl = node.parent if node.parent is not None else node
+                span = decl if len(decl.named_children) == 1 else node
+                return self._def(
+                    SymbolKind.FUNCTION,
+                    node,
+                    scope,
+                    out,
+                    name_node=name_node,
+                    range_node=span,
+                    body=value.child_by_field_name("body"),
+                )
+        elif t == "call_expression":
+            self._call(node, scope, out)
+        elif t == "new_expression":
+            ctor = node.child_by_field_name("constructor")
+            if ctor is not None and ctor.type in _CALLEE_TYPES:
+                out.add_reference(
+                    ReferenceKind.CALL, node_text(ctor), node, scope, metadata={"new": True}
+                )
+        elif t == "import_statement":
+            self._import(node, scope, out)
+        elif t == "export_statement" and node.child_by_field_name("source") is not None:
+            self._reexport(node, scope, out)
+        return scope
+
+    # --- definitions -----------------------------------------------------------
+
+    def _def(
+        self,
+        kind: SymbolKind,
+        node: ts.Node,
+        scope: Scope,
+        out: Collector,
+        *,
+        name_node: ts.Node | None = None,
+        range_node: ts.Node | None = None,
+        body: ts.Node | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> Scope:
+        name_node = name_node or node.child_by_field_name("name")
+        name = node_text(name_node)
+        if not name:
+            return scope
+        meta = dict(metadata or {})
+        span = range_node or node
+        doc_anchor = span
+        if span.parent is not None and span.parent.type == "export_statement":
+            meta["exported"] = True
+            if any(c.type == "default" for c in span.parent.children):
+                meta["default_export"] = True
+            doc_anchor = span.parent
+        return out.add_symbol(
+            kind,
+            name,
+            node,
+            scope,
+            range_node=span,
+            body=body if body is not None else node.child_by_field_name("body"),
+            docstring=leading_comment(doc_anchor),
+            metadata=meta,
+        )
+
+    def _heritage(self, node: ts.Node, idx: int, out: Collector) -> None:
+        for heritage in node.named_children:
+            if heritage.type != "class_heritage":
+                continue
+            for clause in heritage.named_children:
+                if clause.type == "extends_clause":
+                    value = clause.child_by_field_name("value")
+                    if value is not None:
+                        out.add_reference(ReferenceKind.INHERIT, _type_name(value), value, idx)
+                elif clause.type == "implements_clause":
+                    for iface in clause.named_children:
+                        out.add_reference(
+                            ReferenceKind.INHERIT,
+                            _type_name(iface),
+                            iface,
+                            idx,
+                            metadata={"implements": True},
+                        )
+                else:  # JavaScript grammar: `extends <expression>` directly
+                    out.add_reference(ReferenceKind.INHERIT, node_text(clause), clause, idx)
+
+    # --- references --------------------------------------------------------------
+
+    def _call(self, node: ts.Node, scope: Scope, out: Collector) -> None:
+        fn = node.child_by_field_name("function")
+        if fn is None:
+            return
+        if fn.type == "import" or (fn.type == "identifier" and node_text(fn) == "require"):
+            module = _first_string_arg(node)
+            if module is not None:
+                kind = "dynamic" if fn.type == "import" else "require"
+                out.add_reference(
+                    ReferenceKind.IMPORT,
+                    module,
+                    node,
+                    scope,
+                    metadata={"module": module, kind: True},
+                )
+            return
+        if fn.type in _CALLEE_TYPES:
+            out.add_reference(ReferenceKind.CALL, node_text(fn), node, scope)
+
+    def _import(self, node: ts.Node, scope: Scope, out: Collector) -> None:
+        module = _string_value(node.child_by_field_name("source"))
+        if module is None:
+            return
+        base = {"module": module}
+        clause = next((c for c in node.named_children if c.type == "import_clause"), None)
+        if clause is None:  # import "./polyfill"
+            out.add_reference(
+                ReferenceKind.IMPORT, module, node, scope, metadata={**base, "side_effect": True}
+            )
+            return
+        for part in clause.named_children:
+            if part.type == "identifier":  # default import
+                out.add_reference(
+                    ReferenceKind.IMPORT,
+                    module,
+                    part,
+                    scope,
+                    name="default",
+                    metadata={**base, "alias": node_text(part)},
+                )
+            elif part.type == "namespace_import":  # * as ns
+                alias = next((node_text(c) for c in part.named_children), None)
+                out.add_reference(
+                    ReferenceKind.IMPORT,
+                    module,
+                    part,
+                    scope,
+                    name="*",
+                    metadata={**base, "alias": alias, "wildcard": True},
+                )
+            elif part.type == "named_imports":
+                for spec in part.named_children:
+                    self._specifier(spec, module, base, scope, out)
+
+    def _reexport(self, node: ts.Node, scope: Scope, out: Collector) -> None:
+        module = _string_value(node.child_by_field_name("source"))
+        if module is None:
+            return
+        base: dict[str, Any] = {"module": module, "reexport": True}
+        clause = next((c for c in node.named_children if c.type == "export_clause"), None)
+        if clause is None:  # export * from "x"
+            out.add_reference(
+                ReferenceKind.IMPORT,
+                module,
+                node,
+                scope,
+                name="*",
+                metadata={**base, "wildcard": True},
+            )
+            return
+        for spec in clause.named_children:
+            self._specifier(spec, module, base, scope, out)
+
+    def _specifier(
+        self, spec: ts.Node, module: str, base: dict[str, Any], scope: Scope, out: Collector
+    ) -> None:
+        if spec.type not in ("import_specifier", "export_specifier"):
+            return
+        imported = node_text(spec.child_by_field_name("name"))
+        alias = spec.child_by_field_name("alias")
+        meta = {**base, **({"alias": node_text(alias)} if alias is not None else {})}
+        out.add_reference(ReferenceKind.IMPORT, module, spec, scope, name=imported, metadata=meta)
+
+
+def _type_name(node: ts.Node) -> str:
+    """``Repo<T>`` -> ``Repo``: resolution matches the raw type name."""
+    return node_text(node).split("<", 1)[0].strip()
+
+
+def _string_value(node: ts.Node | None) -> str | None:
+    if node is None or node.type != "string":
+        return None
+    return "".join(node_text(c) for c in node.named_children if c.type == "string_fragment")
+
+
+def _first_string_arg(call: ts.Node) -> str | None:
+    args = call.child_by_field_name("arguments")
+    if args is None or not args.named_children:
+        return None
+    return _string_value(args.named_children[0])
