@@ -62,7 +62,7 @@ test("an expired access token is renewed without the user noticing", async ({ pa
 
 test("adding a repository shows progress, then opens; removing asks first", async ({ page }) => {
   await signIn(page);
-  const field = page.getByLabel("Add a public GitHub repository");
+  const field = page.getByLabel("Add a GitHub repository");
   await field.fill("not a repo");
   await page.getByRole("button", { name: "Add" }).click();
   await expect(page.getByRole("alert")).toContainText("not a GitHub repository");
@@ -298,4 +298,38 @@ test("works on a phone without sideways scrolling", async ({ page }) => {
   await page.goto(`${page.url()}?symbol=2`);
   await expect(page.getByText("1 place in 1 file.")).toBeVisible();
   await fits();
+});
+
+test("private repositories: link GitHub, add one, lose access by unlinking", async ({ page }) => {
+  await signIn(page);
+  const add = async () => {
+    await page.getByLabel("Add a GitHub repository").fill("acme/private");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+  };
+  await add();
+  await expect(page.getByRole("alert")).toContainText("no repository with that name");
+
+  await page.getByRole("button", { name: "Link GitHub account" }).click();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByText("Linked to octo-dev on GitHub")).toBeVisible();
+
+  await add();
+  const row = page.getByRole("listitem", { name: "acme/private" });
+  await expect(row.getByText("Private", { exact: true })).toBeVisible();
+  await expect(row.getByRole("link", { name: "acme/private" })).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Unlink" }).click();
+  await page.getByRole("button", { name: "Unlink" }).click();
+  await expect(row.getByRole("alert")).toContainText("no access to this private repository");
+  await expect(row.getByRole("link", { name: "acme/private" })).toHaveCount(0);
+});
+
+test("coming back from GitHub without a link: rejected or cancelled", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/github/callback?code=old&state=mock");
+  await expect(page.getByRole("alert")).toContainText("GitHub did not accept the sign-in");
+  await page.goto("/github/callback?error=access_denied&state=mock");
+  await expect(page.getByText("Your GitHub account was not linked.")).toBeVisible();
+  await page.getByRole("link", { name: "Back to your repositories" }).click();
+  await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible();
 });

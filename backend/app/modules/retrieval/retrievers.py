@@ -143,17 +143,20 @@ async def vector_search(
 # occurrences with falling weight, which is the saturation BM25 has too. No length
 # normalisation: chunks have a maximum size, and dividing by length favoured tiny ones.
 # Measured effect: docs/TESTING.md and ADR-041.
-_FULLTEXT_SQL = """
+FULLTEXT_SQL = """
 WITH lex AS MATERIALIZED (
-  SELECT to_tsquery('simple', lexeme) AS term
+  SELECT word_no, to_tsquery('simple', lexeme) AS term
   FROM unnest(tsvector_to_array(
-    to_tsvector('english'::regconfig, repolens_code_text(:q)))) AS lexeme
+    to_tsvector('english'::regconfig, repolens_code_text(:q))
+  )) WITH ORDINALITY AS words(lexeme, word_no)
 ),
 q AS (
   SELECT to_tsquery('simple', coalesce(string_agg(term::text, ' | '), '')) AS query FROM lex
 ),
 matched AS MATERIALIZED (
-  SELECT c.id, c.tsv
+  -- `|| ''` unpacks the stored, compressed vector once per chunk. Without it every use
+  -- below unpacks it again, once per word of the question.
+  SELECT c.id, c.tsv || ''::tsvector AS tsv
   FROM q, code_chunks c
   JOIN version_files vf ON vf.file_id = c.file_id
   JOIN files f ON f.id = c.file_id
@@ -166,16 +169,18 @@ total AS (
   JOIN files f ON f.id = c.file_id
   WHERE vf.version_id = :version_id {filters}
 ),
+scored AS MATERIALIZED (
+  SELECT m.id, lex.word_no, ts_rank(m.tsv, lex.term) AS tf
+  FROM matched m JOIN lex ON m.tsv @@ lex.term
+),
 weighted AS (
-  SELECT lex.term,
-         ln(1 + (total.n - d.df + 0.5)::float8 / (d.df + 0.5)::float8) AS idf
-  FROM lex, total,
-       LATERAL (SELECT count(*) AS df FROM matched m WHERE m.tsv @@ lex.term) d
+  SELECT d.word_no, ln(1 + (total.n - d.df + 0.5)::float8 / (d.df + 0.5)::float8) AS idf
+  FROM total, (SELECT word_no, count(*) AS df FROM scored GROUP BY word_no) d
 )
-SELECT m.id AS chunk_id, sum(w.idf * ts_rank(m.tsv, w.term)) AS rank
-FROM matched m JOIN weighted w ON m.tsv @@ w.term
-GROUP BY m.id
-ORDER BY rank DESC, m.id
+SELECT s.id AS chunk_id, sum(w.idf * s.tf) AS rank
+FROM scored s JOIN weighted w USING (word_no)
+GROUP BY s.id
+ORDER BY rank DESC, s.id
 LIMIT :limit
 """
 
@@ -189,7 +194,7 @@ async def fulltext_search(
     limit: int,
 ) -> list[Hit]:
     params: dict[str, Any] = {"q": query, "version_id": version_id, "limit": limit}
-    sql = _FULLTEXT_SQL.format(filters=_filter_sql(filters, params))
+    sql = FULLTEXT_SQL.format(filters=_filter_sql(filters, params))
     rows = (await session.execute(text(sql), params)).all()
     return [Hit(r.chunk_id, float(r.rank)) for r in rows]
 

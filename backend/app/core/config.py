@@ -65,6 +65,17 @@ class Settings(BaseSettings):
     github_token: SecretStr | None = None
     github_timeout_s: float = Field(default=20.0, gt=0)
 
+    # --- Private repositories (a GitHub App; all four values or none) ------------------
+    github_app_slug: str = ""  # the last part of https://github.com/apps/<slug>
+    github_app_client_id: str = ""
+    github_app_client_secret: SecretStr | None = None
+    github_app_private_key: SecretStr | None = None  # PEM; line breaks may be written as \n
+    # Address of the web app. GitHub sends users back to <public_url>/github/callback.
+    public_url: str = "http://localhost:5173"
+    # OpenAI, Voyage and Anthropic would receive code of private repositories.
+    allow_private_code_to_ai_providers: bool = False
+    rl_connect_per_user: int = 20  # per minute; each attempt costs several GitHub requests
+
     # --- Ingestion limits (defence against huge or hostile repositories) ---------
     max_repositories_per_user: int = Field(default=25, ge=1)
     max_repo_size_kb: int = Field(default=500_000, ge=1)  # GitHub-reported size
@@ -163,6 +174,10 @@ class Settings(BaseSettings):
         return 0.0 if self.embedding_provider == "fake" else 1.0
 
     @property
+    def github_app_enabled(self) -> bool:
+        return bool(self.github_app_client_id)
+
+    @property
     def cookie_secure(self) -> bool:
         """Secure cookies everywhere except plain-http local development/tests."""
         return self.env == "production"
@@ -181,6 +196,33 @@ class Settings(BaseSettings):
             raise ValueError("REPOLENS_OPENAI_API_KEY is required for the openai provider")
         if self.embedding_provider == "voyage" and not self.voyage_api_key:
             raise ValueError("REPOLENS_VOYAGE_API_KEY is required for the voyage provider")
+        return self
+
+    @model_validator(mode="after")
+    def _check_github_app(self) -> Settings:
+        values = (
+            self.github_app_slug,
+            self.github_app_client_id,
+            self.github_app_client_secret,
+            self.github_app_private_key,
+        )
+        if not any(values):
+            return self
+        if not all(values):
+            raise ValueError(
+                "REPOLENS_GITHUB_APP_SLUG, _CLIENT_ID, _CLIENT_SECRET and _PRIVATE_KEY "
+                "must be set together"
+            )
+        sends_code_out = (
+            self.embedding_provider in ("openai", "voyage") or self.llm_provider == "anthropic"
+        )
+        if sends_code_out and not self.allow_private_code_to_ai_providers:
+            raise ValueError(
+                "With a GitHub App, code of private repositories would be sent to the configured "
+                "AI provider. Set REPOLENS_ALLOW_PRIVATE_CODE_TO_AI_PROVIDERS=true to accept that"
+            )
+        if self.env == "production" and not self.public_url.startswith("https://"):
+            raise ValueError("REPOLENS_PUBLIC_URL must be an https address in production")
         return self
 
     @model_validator(mode="after")

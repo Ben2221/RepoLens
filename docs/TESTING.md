@@ -56,13 +56,15 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | `tests/integration/test_repositories_api.py` | Connect (202 + enqueue), error mapping, duplicates by GitHub id, per-user independence, **tenant isolation**, quota, keyset pagination, sync conflict, tree/file/languages after ingestion, traversal-looking paths 404, cascade delete |
 | `tests/integration/test_ingestion_pipeline.py` | Full ingest, same-commit no-op, **content-addressed reuse across commits**, duplicate delivery, live-lease exclusion, **expired-lease takeover with fencing**, transient retry + backoff, bounded retries, permanent failure keeps previous index, DB-enforced single active job, sweeper |
 | `tests/integration/test_incremental.py` | Change report; a file left out by the limit is indexed later; garbage collection: shared files stay, pinned/active/recent versions stay, **interrupted run continues and a half-deleted commit can be indexed again**, busy repositories skipped; concurrency: **two workers with the same message**, readers see the old version until publish, repository deleted during a job, two sync clicks at once |
+| `tests/integration/test_private_repositories.py` | Linking (foreign `state`, rejected code), private looks like missing, access lost and regained, GitHub outage does not lock, private turned public |
+| `tests/integration/test_row_level_security.py` | Whole-table reads and writes as another user, no user left on pooled connections, every table has a grant and a policy or is listed as an exception |
 | `tests/integration/test_auth_flow.py` | Real Postgres: register/login/me, citext uniqueness, enumeration-safe errors, rotation + reuse detection, per-session revocation, logout, **concurrent refresh (row lock)**, expiry, disabled users, cascade delete, hash-only storage |
 
 ### Verification status
 
 | Check | Status (2026-12-15) |
 |---|---|
-| Unit tests | 366 passed (Windows, Python 3.12) |
+| Unit tests | 384 passed (Windows, Python 3.12) |
 | ruff, ruff format, mypy --strict (`app` + `eval`) | Pass |
 | Migration SQL vs model DDL (0002-0006) | 0002-0005 compared offline (`alembic upgrade --sql` vs compiled metadata): identical apart from ordering and the deferred circular FK. 0006: generated-column expression and GIN index compared against the compiled model DDL; `alembic check` runs in CI |
 | Phase 5 against Postgres | All 68 integration tests green in CI (run 49477092524, commit `eb2395d`) |
@@ -71,7 +73,10 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | Phase 9, local | 350 backend unit tests, ruff, mypy; 29 frontend unit and 18 mocked browser tests. The queries were only compiled, not run |
 | Phase 9, CI | All four jobs green (run 49501108214): 350 unit, 107 integration, 18 mocked browser tests, 2 against the running stack; no model/migration drift. The run before it failed on a bug in a test helper |
 | Phase 10, local | 366 backend unit tests, ruff, mypy; 29 frontend unit and 18 mocked browser tests. The local embedding model and the reranker were run once for real. New SQL was only parsed with Postgres's grammar, not run |
-| Phase 10, CI | **Not yet run**: 7 new integration tests, the benchmark with the new ranking, the load test |
+| Phase 10, CI | All jobs green (run 49509236451, commit `78e31e3`): 366 unit, 114 integration, 29 frontend unit, 18 mocked browser tests, 2 against the running stack; no drift. Benchmark run 49509236526, load run 49509236556: results below |
+| Phase 11, local | 384 backend unit tests, ruff, mypy; 29 frontend unit and 20 mocked browser tests. Migration and full-text SQL only parsed with Postgres's grammar |
+| Phase 11, CI | **Not yet run**: 12 new integration tests, the `deployment` job, the speed of the repaired full-text query |
+| GitHub App | Tested against mocked HTTP and a fake; **never against GitHub itself** |
 | Answer quality | **Not measured**: `answers.yml` needs an Anthropic API key |
 | Phase 7, local | Backend: 319 unit tests, ruff, mypy. Frontend: 23 unit tests, 15 mocked browser tests (Chrome), types, lint, build. All mocked browser tests that existed then (14) also passed once under the production Content-Security-Policy |
 | Phase 7, CI | All four jobs green (run 49488640067): 319 unit, 83 integration, 15 mocked browser tests, both Docker images, 2 browser tests against the running stack |
@@ -236,8 +241,8 @@ fulltext 0.917 / 0.350 / 0.319; symbol 1.000 / 0.000 / 0.917; vector 0.583 / 0.1
 
 The laptop has no Postgres, so ranking was studied with a Python copy of the Postgres formulas. It
 reproduces the CI numbers of the old ranking (full-text MRR@10 0.543 in both; hybrid 0.748 against
-0.756), so its comparisons are meaningful. **These are not CI results; the benchmark run with the new
-code is still to come.** The held-out queries were not looked at.
+0.756), so its comparisons are meaningful. These are not CI results; those are in the next section. The
+held-out queries were not looked at.
 
 Two query sets: the 36 main queries, and a **development set** of 400 queries made automatically: the first
 sentence of a function's docstring must find the function, with all docstrings removed from the code
@@ -268,12 +273,50 @@ questions, but docstrings share more words with the code than real questions do.
   full-text). It took 1.1 to 1.4 s per query on the laptop.
 * The formula was chosen on these sets, so the gain on them is optimistic. The held-out run decides.
 
+## Benchmark results of Phase 10 (CI)
+
+Run 49509236526, commit `78e31e3`. MRR@10, with hit@10 in brackets:
+
+| mode | main, fake | main, bge-small | **held-out, fake** | **held-out, bge-small** |
+|---|---|---|---|---|
+| hybrid | 0.894 (1.00) | 0.889 | **0.727 (0.79)** | **0.792 (0.92)** |
+| hybrid + rerank | 0.869 | 0.866 | 0.785 (0.83) | 0.764 (0.79) |
+| vector | 0.304 | 0.678 | 0.326 (0.42) | 0.819 (0.96) |
+| fulltext | 0.838 | 0.838 | 0.675 (0.79) | 0.675 (0.79) |
+| symbol | 0.556 | 0.556 | 0.479 (0.50) | 0.479 (0.50) |
+
+* **The gain holds on questions nobody tuned for:** held-out hybrid went from 0.630 to 0.727, full-text from 0.484
+  to 0.675, natural-language questions in hybrid from 0.302 to 0.455. It is smaller than on the main set
+  (0.756 to 0.894), as expected.
+* **A real embedding model helps where it matters:** natural-language questions 0.584 in hybrid, 0.736 with vector
+  search alone. On the held-out set vector search alone even beats hybrid (0.819 against 0.792). With 24 queries
+  that is a difference of one or two ranks, and tuning the weights on this set would spoil it, so it
+  stays an observation.
+* **Reranking stays off:** it helped one of four columns and hurt three, and made the median search 2.5 to
+  7 times slower.
+* **It made full-text search slow**, see "Load and scale".
+
 ## Answer context (Phase 10)
 
 `eval.run` also reports how often the packed sources of an answer contain the target definitions, for
 `REPOLENS_ANSWER_GRAPH` = `off`, `spare` and `early`. `fastapi-0.140.0-relations.json` has 18 questions such as
 "who calls ensure_multipart_is_installed", whose targets are the other end of the link. They were written
-to measure this feature, so they favour it; the other two sets show what it costs elsewhere. No results yet.
+to measure this feature, so they favour it; the other two sets show what it costs elsewhere.
+
+Run 49509236526. Share of targets covered, and the mean size of the context in tokens:
+
+| set, embeddings | off | spare | early | tokens, off to spare |
+|---|---|---|---|---|
+| relations, fake | 0.833 | 0.972 | 0.972 | 3,911 to 4,641 |
+| relations, bge-small | 0.731 | 0.972 | 0.972 | 3,988 to 4,790 |
+| main, fake | 0.986 | 1.000 | 1.000 | 3,615 to 4,753 |
+| main, bge-small | 1.000 | 1.000 | 1.000 | 3,494 to 4,688 |
+| held-out, fake | 0.792 | 0.792 | 0.792 | 3,262 to 4,148 |
+| held-out, bge-small | 0.917 | 0.917 | 0.917 | 3,116 to 4,045 |
+
+Questions about relations gain, the others neither gain nor lose, and the context grows by about 19 to 34 %.
+`spare` and `early` cover the same targets, so the default stays `spare`, which cannot push out a search result.
+Covering a target is not the same as a better answer; that needs the next section.
 
 ## Answer quality (Phase 10)
 
@@ -294,7 +337,33 @@ and the API with 1, 4 and 16 clients that each wait for their answer before aski
 
 * Copies are the hard case for an index that filters by tenant afterwards: every copy matches equally well.
 * Client, API and database share one CI machine, and there is one API process. The numbers compare sizes and
-  versions with each other; they are no capacity plan. No results yet.
+  versions with each other; they are no capacity plan.
+
+Run 49509236556, commit `78e31e3`, 4 CPUs, fake embeddings. First index 6.24 s (520 files, 2,104 chunks); sync
+after a one-file change 0.65 s; both without the download.
+
+| chunks in the database | fulltext p50 / p95 ms | symbol | vector | hybrid | vector recall@10 |
+|---|---|---|---|---|---|
+| 2,106 (alone) | 158.0 / 594.9 | 2.3 / 2.9 | 4.4 / 4.6 | 160.1 / 589.9 | 0.981 |
+| 107,356 (50 copies of others) | 194.1 / 667.4 | 5.1 / 10.8 | 7.5 / 8.4 | 192.4 / 675.3 | 1.000 |
+
+| API, with 50 copies | 1 client | 4 clients | 16 clients | p95 at 16 clients |
+|---|---|---|---|---|
+| search | 3.7 requests/s | 8.7 | 7.9 | 7,066 ms |
+| impact | 197.9 | 299.9 | 302.9 | 58 ms |
+| symbols | 169.3 | 276.9 | 278.2 | 65 ms |
+
+No request failed.
+
+* **Other people's data costs little:** 50 times more rows added 23 % to full-text search and about 3 ms each
+  to the others. In the large database the planner did not use the HNSW index but compared
+  the version's own vectors exactly, hence the recall of 1.000.
+* **The new full-text query is a regression.** Before Phase 10 its median was 7 ms (run 49481823324); now it is
+  20 times that, and search stops growing at about 10 requests per second. Suspected cause: the stored `tsvector` was
+  unpacked again for every word of the question, three times per matching chunk, and perhaps just-in-time
+  compilation. The query now unpacks each vector once and scores it once, and the API turns the compiler off.
+  The formula is the same. **Whether this fixes it is not known until the next load run**, whose report also contains
+  the plan of the slowest query.
 
 ## Running
 

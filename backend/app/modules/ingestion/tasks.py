@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.infra.db import create_sync_engine
+from app.modules.github.app_client import create_github_app
+from app.modules.ingestion.access import check_private_access
 from app.modules.ingestion.filters import FileFilter
 from app.modules.ingestion.gc import collect_garbage
 from app.modules.ingestion.github import GitHubClient
@@ -45,6 +47,7 @@ def worker_deps() -> IngestionDeps:
             api_url=settings.github_api_url, token=token, timeout_s=settings.github_timeout_s
         ),
         file_filter=FileFilter(),
+        github_app=create_github_app(settings),
     )
 
 
@@ -74,6 +77,12 @@ def requeue_stale_jobs() -> int:
 def collect_old_versions() -> int:
     deps = worker_deps()
     return collect_garbage(deps.session_factory, deps.settings, utcnow()).versions
+
+
+@celery_app.task(name="maintenance.check_private_access")
+def check_access() -> int:
+    deps = worker_deps()
+    return check_private_access(deps.session_factory, deps.github_app, utcnow())
 
 
 @celery_app.task(name="maintenance.purge_expired_refresh_tokens")

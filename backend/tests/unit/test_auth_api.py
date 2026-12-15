@@ -67,6 +67,10 @@ class FakeAuthService:
 class FakeSession:
     def __init__(self, users: dict[uuid.UUID, User]) -> None:
         self.users = users
+        self.info: dict[str, str] = {}
+
+    def in_transaction(self) -> bool:
+        return False
 
     async def get(self, _model: type, key: uuid.UUID) -> User | None:
         return self.users.get(key)

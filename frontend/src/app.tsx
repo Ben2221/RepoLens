@@ -5,6 +5,7 @@ import { forgetAnswers } from "./api/answers";
 import { describeError, refreshSession } from "./api/client";
 import { useSession } from "./auth";
 import { Loading, Notice } from "./components/ui";
+import { GitHubCallbackPage } from "./pages/github-callback";
 import { SignInPage } from "./pages/sign-in";
 import { RepositoriesPage } from "./pages/repositories";
 
@@ -48,6 +49,7 @@ export function App() {
           <Route path="/register" element={<SignInPage mode="register" />} />
           <Route element={<Protected />}>
             <Route index element={<RepositoriesPage />} />
+            <Route path="/github/callback" element={<GitHubCallbackPage />} />
             <Route path="/repositories/:repositoryId" element={<RepositoryLayout />}>
               <Route index element={<Navigate to="ask" replace />} />
               <Route path="files" element={<FilesPage />} />

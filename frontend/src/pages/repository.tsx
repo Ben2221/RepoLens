@@ -1,7 +1,8 @@
 import { NavLink, Outlet, useOutletContext, useParams } from "react-router";
+import { messageFor } from "../api/client";
 import { useRepository, type Repository } from "../api/queries";
 import { JobStatus } from "../components/job-status";
-import { ErrorNotice, Header, Loading } from "../components/ui";
+import { ErrorNotice, Header, Loading, Notice } from "../components/ui";
 
 export interface RepositoryContext {
   repository: Repository;
@@ -53,6 +54,10 @@ export default function RepositoryLayout() {
           </div>
         ) : !repository ? (
           <Loading />
+        ) : repository.access_lost_at ? (
+          <div className="p-6">
+            <Notice kind="error">{messageFor("repository_access_lost")}</Notice>
+          </div>
         ) : version ? (
           <Outlet context={{ repository, version } satisfies RepositoryContext} />
         ) : (

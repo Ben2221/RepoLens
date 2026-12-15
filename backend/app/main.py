@@ -23,6 +23,8 @@ from app.modules.auth.router import router as auth_router
 from app.modules.chunking.router import router as chunks_router
 from app.modules.conversations.router import router as conversations_router
 from app.modules.embeddings.providers import create_provider
+from app.modules.github.app_client import create_github_app
+from app.modules.github.router import router as github_router
 from app.modules.graph.router import router as graph_router
 from app.modules.health.router import router as health_router
 from app.modules.ingestion.github import GitHubClient
@@ -54,6 +56,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             api_url=settings.github_api_url, token=token, timeout_s=settings.github_timeout_s
         )
         app.state.github = github
+        github_app = create_github_app(settings)
+        app.state.github_app = github_app
         app.state.job_queue = CeleryJobQueue()
         # Query embeddings use the same model as indexing (vectors must share a space).
         query_embedder = create_provider(settings)
@@ -74,6 +78,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await llm.close()
             query_embedder.close()
             github.close()
+            if github_app is not None:
+                github_app.close()
             await redis.aclose()
             await engine.dispose()
             log.info("app_shutdown")
@@ -116,6 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api_v1 = APIRouter(prefix=settings.api_prefix)
     api_v1.include_router(auth_router)
+    api_v1.include_router(github_router)
     api_v1.include_router(repositories_router)
     api_v1.include_router(symbols_router)
     api_v1.include_router(graph_router)

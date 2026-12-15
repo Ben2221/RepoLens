@@ -87,6 +87,55 @@ export function useDeleteRepository() {
   });
 }
 
+// --- GitHub account (for private repositories) --------------------------------------------
+
+export const useGitHubAccount = () =>
+  useQuery({
+    queryKey: ["github-account"],
+    queryFn: ({ signal }) => request<Schemas["GitHubAccountOut"]>("/github/account", { signal }),
+  });
+
+export const useStartGitHubLink = () =>
+  useMutation({
+    mutationFn: () =>
+      request<Schemas["AuthorizationOut"]>("/github/authorization", { method: "POST" }),
+    onSuccess: ({ url }) => window.location.assign(url),
+  });
+
+/** A query, although it changes something: GitHub accepts a code only once, and a query
+ *  runs once per key even when React mounts the page twice. */
+export function useCompleteGitHubLink(code: string | null, state: string | null) {
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: ["github-link", state],
+    enabled: code !== null && state !== null,
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: async () => {
+      const account = await request<Schemas["GitHubAccountOut"]>("/github/authorization/complete", {
+        body: { code, state },
+      });
+      client.setQueryData(["github-account"], account);
+      await client.invalidateQueries({ queryKey: ["repositories"] });
+      return account;
+    },
+  });
+}
+
+export function useUnlinkGitHub() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<undefined>("/github/account", { method: "DELETE" }),
+    onSettled: async () => {
+      await client.invalidateQueries({ queryKey: ["github-account"] });
+      await client.invalidateQueries({ queryKey: ["repositories"] });
+      await client.invalidateQueries({ queryKey: ["repository"] });
+    },
+  });
+}
+
 // --- code ----------------------------------------------------------------------------------
 // A version never changes after indexing, so its content can stay cached.
 

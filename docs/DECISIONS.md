@@ -426,8 +426,11 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
   because chunks already have a maximum size.
 * **Alternatives:** a BM25 extension (ParadeDB, not available on most hosted Postgres); a separate search engine
   (another system to run and keep in sync).
-* **Consequences:** Every matching row is scored, so latency grows with the number of matches in a version;
-  `eval.load` measures it. Scores of different versions are not comparable.
+* **Result:** held-out MRR@10 of full-text search 0.484 to 0.675, of hybrid search 0.630 to 0.727.
+* **Consequences:** Every matching row is scored, so latency grows with the number of matches in a version. The first
+  form of the query was about 20 times slower than its predecessor; `eval.load` found that after the merge,
+  the benchmark's own latency column would have shown it too (TESTING.md, "Load and scale"). Scores of different
+  versions are not comparable.
 
 ## ADR-042: Local embedding model as an option; fake vectors do not vote (Phase 10)
 
@@ -438,6 +441,7 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
 * **Model:** `bge-small-en-v1.5` (384 dimensions, 67 MB). Vector search alone on the main set, MRR@10: bge-small
   0.692, `granite-embedding-small` 0.753 but clearly slower to index (not timed under equal conditions), `potion-retrieval-32M` 0.385,
   `arctic-embed-s` 0.214 (too low to be plausible; possibly a pooling problem in our setup, not investigated).
+* **Result:** held-out hybrid MRR@10 0.792 with the model, 0.727 without.
 * **Consequences:** Indexing is limited by the CPU (about 110 s for 2,062 chunks on the laptop). Changing the
   provider needs an update of every repository, because vectors of different models are not comparable.
 
@@ -446,7 +450,9 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
 * **Decision:** A cross-encoder can reorder the best 20 results, behind exact definitions. Default: off.
 * **Why off:** the larger development set showed no gain in MRR, the small main set did; it adds more than a
   second per query on a laptop CPU. Finding more targets in the top 10 may still help answers.
-* **Revisit** when the CI benchmark (`hybrid+rerank` rows) or a GPU changes either side of that trade.
+* **CI benchmark:** better on the held-out set with fake embeddings (0.727 to 0.785), worse on the three other
+  combinations. Off stays right.
+* **Revisit** when a GPU or a better model changes either side of that trade.
 
 ## ADR-044: Answers get callers and callees as context (Phase 10)
 
@@ -454,6 +460,43 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
 * **Decision:** Add up to 6 chunks from the other end of the graph's links. Default `spare`: after all search
   results, so they only use tokens that would stay empty and cannot push out a result.
 * **Alternative:** `early`, in front of the lower-ranked results: more callers, fewer search results. The benchmark
-  reports both; the default follows its result.
+  found the same coverage for both (0.972 on questions about relations, 0.73 to 0.83 without the graph), so the one
+  that cannot displace a result stays.
 * **Consequences:** Prompts get longer, so answers cost more. Each source records in the stored trace whether it
   came from search or from the graph.
+
+## ADR-045: GitHub App, and no stored user tokens (Phase 11)
+
+* **Context:** Private repositories need credentials. The plan was to store users' GitHub tokens encrypted.
+* **Decision:** A GitHub App. The user signs in at GitHub once to prove who they are; that token is revoked and only the
+  account id is kept. Code is read with installation tokens for one repository, made from the App's key when needed.
+* **The trap:** an installation token shows what the *App* may read. If one colleague installs the App, every RepoLens
+  user could name the repository. So each access also asks GitHub for the permission of the linked user.
+* **Why not encrypted tokens:** the server would hold the key next to them. What is not stored needs neither
+  encryption nor key rotation.
+* **Alternatives:** an OAuth App (its `repo` scope grants write access to everything the user has); personal access tokens
+  pasted by users (long-lived, and users choose too many rights).
+* **Consequences:** About five requests to GitHub per connect or sync. Users type the repository name, because a list
+  would need their token. The App's private key must be guarded well.
+
+## ADR-046: Row-level security as a second line, on the tables that lead to content (Phase 11)
+
+* **Decision:** Keep the owner checks in the services. In addition, the API switches to a restricted role per transaction,
+  and policies hide other users' rows. The role is switched with `SET LOCAL`, so there is no second password, and workers
+  keep full access.
+* **Not covered:** `files`, `code_chunks`, symbols and vectors. Postgres must apply a policy before any operator that is not
+  marked leakproof; full-text and trigram matching are not, so it could no longer use their indexes. These tables are
+  reached by joining `version_files`, which is covered.
+* **Alternatives:** policies everywhere with an owner column on every table (copies of the owner, and the index problem
+  stays); a schema or database per user (migrations multiply).
+* **Consequences:** One more short query per transaction; its effect shows in the API part of `eval.load`, which is
+  not measured yet. A new table without a grant is unreadable to the API, and a test reports it.
+
+## ADR-047: One server with Docker Compose (Phase 11)
+
+* **Decision:** A production compose file with Caddy in front, built on the server from the checked-out source.
+* **Why:** It costs one small machine, runs at any provider, and CI can test the very same file, including the restore.
+* **Alternatives:** managed containers, Postgres and Redis (better availability and backups; more cost and
+  provider-specific setup); Kubernetes (far too much for this load).
+* **Consequences:** The server is a single point of failure and updates interrupt the service. The API is stateless and the
+  workers coordinate through Postgres, so moving to several machines needs no change to the code.

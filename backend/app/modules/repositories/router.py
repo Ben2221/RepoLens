@@ -6,7 +6,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.core.errors import ProblemDetail
+from app.infra.rate_limit import get_rate_limiter
 from app.modules.auth.dependencies import CurrentUser, SessionDep, SettingsDep
+from app.modules.github.router import GitHubAppDep
 from app.modules.ingestion.github import GitHubClient
 from app.modules.jobs.queue import JobQueue, get_job_queue
 from app.modules.jobs.schemas import JobOut
@@ -35,8 +37,9 @@ def get_repository_service(
     settings: SettingsDep,
     github: Annotated[GitHubClient, Depends(get_github_client)],
     queue: Annotated[JobQueue, Depends(get_job_queue)],
+    github_app: GitHubAppDep,
 ) -> RepositoryService:
-    return RepositoryService(session, settings, github, queue)
+    return RepositoryService(session, settings, github, queue, github_app)
 
 
 ServiceDep = Annotated[RepositoryService, Depends(get_repository_service)]
@@ -47,13 +50,20 @@ VersionParam = Annotated[uuid.UUID | None, Query(description="Defaults to the ac
     "/repositories",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=ConnectRepositoryResponse,
-    responses={403: _problem, 404: _problem, 409: _problem, 503: _problem},
+    responses={403: _problem, 404: _problem, 409: _problem, 429: _problem, 503: _problem},
 )
 async def connect_repository(
-    body: ConnectRepositoryRequest, user: CurrentUser, service: ServiceDep
+    body: ConnectRepositoryRequest,
+    request: Request,
+    user: CurrentUser,
+    settings: SettingsDep,
+    service: ServiceDep,
 ) -> ConnectRepositoryResponse:
-    """Connect a public GitHub repository. Indexing runs asynchronously:
-    poll ``GET /jobs/{job_id}`` for progress."""
+    """Connect a GitHub repository; a private one needs a linked GitHub account (see
+    ``/github/account``). Indexing runs asynchronously: poll ``GET /jobs/{job_id}``."""
+    await get_rate_limiter(request).enforce(
+        f"connect:user:{user.id}", limit=settings.rl_connect_per_user, window_s=60
+    )
     repo, job = await service.connect(user, body.url)
     return ConnectRepositoryResponse(
         repository=await service.to_out(repo), job=JobOut.model_validate(job)

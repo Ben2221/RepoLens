@@ -144,3 +144,46 @@ jobs:
           path: |
             frontend/playwright-report
             frontend/test-results
+
+  # The production setup of docs/DEPLOYMENT.md, with a certificate of Caddy's own for
+  # "localhost". Includes a backup, the loss of all data, and the restore.
+  deployment:
+    name: Production compose file, backup and restore
+    runs-on: ubuntu-latest
+    needs: backend-quality
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: deploy/compose.yml
+      ACCOUNT: '{"email":"ops@example.com","password":"correct horse battery"}'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: |
+          {
+            echo "DOMAIN=localhost"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)"
+            echo "REPOLENS_SECRET_KEY=$(openssl rand -hex 32)"
+          } > deploy/.env
+      - run: docker compose up -d --build
+      - name: The web app and the API answer over https
+        run: |
+          curl -fsSk --retry 30 --retry-delay 2 --retry-all-errors https://localhost/ | grep -q '<div id="root">'
+          curl -fsSk --retry 30 --retry-delay 2 --retry-all-errors \
+            -H 'Content-Type: application/json' -d "$ACCOUNT" https://localhost/api/v1/auth/register
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/)" = 308
+      - name: Only Caddy is reachable
+        run: |
+          for port in 5432 6379 8000 8080; do
+            if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then echo "port $port is open"; exit 1; fi
+          done
+      - name: Back up, lose everything, restore, sign in
+        run: |
+          dump="deploy/$(sh deploy/backup.sh)"
+          docker compose down --volumes
+          sh deploy/restore.sh "$dump"
+          curl -fsSk -i --retry 30 --retry-delay 2 --retry-all-errors \
+            -H 'Content-Type: application/json' -d "$ACCOUNT" https://localhost/api/v1/auth/login \
+            | grep -i '^set-cookie: .*secure'
+      - name: Container logs
+        if: failure()
+        run: docker compose ps -a && docker compose logs --no-color --tail 200

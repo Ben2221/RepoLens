@@ -58,8 +58,23 @@ POST /auth/login  {email, password}
 | login | client IP | 20 / minute |
 | login | target email (case-insensitive) | 5 / 15 minutes |
 | refresh | client IP | 60 / minute |
+| add a repository | user | 20 / minute |
 
 Exceeded limits return `429 rate_limited` with a `Retry-After` header (seconds).
+
+### GitHub account (Phase 11)
+
+Needed for private repositories only. All require `Authorization: Bearer`.
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/v1/github/account` | `{enabled, login, install_url}`; `enabled` is false without a GitHub App |
+| POST | `/api/v1/github/authorization` | `{url}`: send the browser there; `404 github_app_not_configured` |
+| POST | `/api/v1/github/authorization/complete` `{code, state}` | Account; `400 github_state_invalid` / `github_authorization_failed`; `503 github_*` |
+| DELETE | `/api/v1/github/account` | `204`; locks the user's private repositories |
+
+A private repository is `404 repository_not_found` unless the App is installed there **and** the user may read it.
+After access is lost, everything that shows its content is `403 repository_access_lost`; listing and deleting still work.
 
 ### Repositories and jobs (Phase 2)
 

@@ -34,6 +34,7 @@ TABLES = {
     "messages",
     "message_citations",
     "llm_usage",
+    "github_accounts",
 }
 
 

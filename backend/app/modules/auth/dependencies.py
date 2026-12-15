@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import ForbiddenError, UnauthorizedError
 from app.core.security import ExpiredTokenError, InvalidTokenError, decode_access_token
-from app.infra.db import get_db_session
+from app.infra.db import bind_tenant, get_db_session
 from app.modules.auth.models import User
 from app.modules.auth.service import AuthService
 
@@ -57,6 +57,9 @@ async def get_current_user(
     user = await session.get(User, claims.user_id)
     if user is None or not user.is_active:
         raise UnauthorizedError("Invalid access token", code="invalid_token")
+    # Second line of defence: if a query ever forgets its owner check, Postgres still
+    # returns nothing of other users.
+    await bind_tenant(session, user.id)
     return user
 
 

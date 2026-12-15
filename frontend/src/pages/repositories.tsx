@@ -8,8 +8,10 @@ import {
   useSyncRepository,
   type Repository,
 } from "../api/queries";
+import { messageFor } from "../api/client";
 import { JobStatus } from "../components/job-status";
-import { ConfirmButton, ErrorNotice, Header, Loading } from "../components/ui";
+import { GitHubAccount } from "../components/github-account";
+import { ConfirmButton, ErrorNotice, Header, Loading, Notice } from "../components/ui";
 import { describeChanges, plural } from "../lib/code";
 
 export function RepositoriesPage() {
@@ -30,7 +32,7 @@ export function RepositoriesPage() {
         <h1 className="text-2xl font-semibold">Repositories</h1>
         <form onSubmit={submit} className="mt-5">
           <label htmlFor="repository-url" className="text-sm font-medium">
-            Add a public GitHub repository
+            Add a GitHub repository
           </label>
           <div className="mt-1 flex flex-wrap gap-2">
             <input
@@ -52,6 +54,9 @@ export function RepositoriesPage() {
         </form>
         <div className="mt-3">
           <ErrorNotice error={connect.error} />
+        </div>
+        <div className="mt-4 empty:hidden">
+          <GitHubAccount />
         </div>
 
         <div className="mt-8">
@@ -90,13 +95,14 @@ function RepositoryRow({ repository }: { repository: Repository }) {
   const version = repository.active_version;
   const job = repository.latest_job;
   const busy = isActive(job);
+  const locked = repository.access_lost_at !== null;
 
   return (
     <li className="py-5" aria-label={repository.full_name}>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1 basis-64">
           <h2 className="text-lg font-semibold wrap-anywhere">
-            {version ? (
+            {version && !locked ? (
               <Link
                 className="underline-offset-4 hover:underline"
                 to={`/repositories/${repository.id}`}
@@ -105,6 +111,9 @@ function RepositoryRow({ repository }: { repository: Repository }) {
               </Link>
             ) : (
               repository.full_name
+            )}
+            {repository.private && (
+              <span className="text-muted ml-2 text-sm font-normal">Private</span>
             )}
           </h2>
           {repository.description && (
@@ -137,7 +146,8 @@ function RepositoryRow({ repository }: { repository: Repository }) {
         </div>
       </div>
       <div className="mt-3 grid gap-2 empty:hidden">
-        {job && <JobStatus job={job} />}
+        {locked && !busy && <Notice kind="error">{messageFor("repository_access_lost")}</Notice>}
+        {job && !(locked && job.error_code === "repository_access_lost") && <JobStatus job={job} />}
         <ErrorNotice error={sync.error ?? remove.error} />
       </div>
     </li>

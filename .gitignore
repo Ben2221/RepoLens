@@ -35,3 +35,6 @@ Thumbs.db
 # Benchmark output
 backend/eval-results/
 backend/load-results/
+
+# Database dumps
+deploy/backups/

@@ -4,8 +4,15 @@ AI-powered repository intelligence: connect a GitHub repository and ask question
 architecture, data flow and dependencies. Every answer is grounded in the actual code, with file
 paths and line references.
 
-> **Status:** Phases 0-9 (the MVP and the code graph) done and verified in CI. Phase 10 (evaluation
-> v2 and performance) is written; its benchmark, load and database test runs are waiting for CI.
+> **Status:** Phases 0-10 (MVP, code graph, evaluation) done and verified in CI. Phase 11 (private
+> repositories, row-level security, deployment) is written; its database and deployment tests are
+> waiting for CI. Answer quality has not been measured: that needs a Claude API key.
+>
+> There is no public demo.
+
+![An answer with its citations next to the marked lines of code](docs/images/ask.png)
+
+*The web app with sample data from the mock API; the answer is canned.*
 
 ## Features
 
@@ -21,7 +28,8 @@ paths and line references.
 | Web app: sign-in, repositories, file explorer, search, streamed chat whose citations open the marked lines | Done (Phase 7) |
 | Incremental re-indexing: only changed files are parsed and embedded, change report, garbage collection of old versions | Done (Phase 8) |
 | Code graph: who calls, uses or extends a symbol, what a change can affect, imports between folders | Done (Phase 9) |
-| Better ranking (rare words count more), local embeddings without an API key, optional reranker, callers and callees as context for answers; benchmarks for search, answers and load | Written (Phase 10), CI pending |
+| Better ranking (rare words count more), local embeddings without an API key, optional reranker, callers and callees as context for answers; benchmarks for search, answers and load | Done (Phase 10) |
+| Private repositories through a GitHub App, row-level security in Postgres, production setup with TLS, backup and restore | Written (Phase 11), CI pending |
 
 ## Technology stack
 
@@ -109,8 +117,12 @@ See [docs/TESTING.md](docs/TESTING.md). Retrieval quality is measured by a bench
 
 [Architecture](docs/ARCHITECTURE.md) · [Database](docs/DATABASE.md) · [API](docs/API.md) ·
 [Development](docs/DEVELOPMENT.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) ·
-[Roadmap](docs/ROADMAP.md) · [Decisions](docs/DECISIONS.md)
+[Deployment](docs/DEPLOYMENT.md) · [Roadmap](docs/ROADMAP.md) · [Decisions](docs/DECISIONS.md)
 
-## Screenshots and deployment
+## Deployment
 
-Added with the deployment (Phase 11).
+One server, Docker Compose, automatic TLS: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+![Imports between the folders of a repository](docs/images/graph.png)
+
+*Code graph, sample data.*

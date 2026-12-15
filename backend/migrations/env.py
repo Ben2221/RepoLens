@@ -17,6 +17,7 @@ import app.modules.auth.models
 import app.modules.chunking.models
 import app.modules.conversations.models
 import app.modules.embeddings.models
+import app.modules.github.models
 import app.modules.graph.models
 import app.modules.jobs.models
 import app.modules.parsing.models

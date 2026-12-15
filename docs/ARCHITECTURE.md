@@ -64,7 +64,7 @@ backend/app/
 ```
 
 Feature modules are added phase by phase: `auth`, `repositories`, `jobs`, `ingestion`, `parsing`,
-`chunking`, `embeddings`, `retrieval`, `rag`, `conversations`, `graph`.
+`chunking`, `embeddings`, `retrieval`, `rag`, `conversations`, `graph`, `github`.
 
 ## Frontend layout
 
@@ -138,6 +138,15 @@ sequenceDiagram
   It works in small transactions and can be interrupted anywhere.
 * **Who waits for whom:** garbage collection locks the repository row and skips busy repositories. Workers
   and repository deletion both lock the job row first, then rows below the repository.
+
+### Private repositories (Phase 11)
+
+* **Link:** the user confirms their identity at GitHub (OAuth with PKCE and a signed `state`). RepoLens keeps the
+  numeric account id and no token (ADR-045).
+* **Read:** for each connect or sync, the App asks GitHub for a token limited to this one repository, read-only and
+  valid for an hour, and with it asks whether this *user* may read the repository.
+* **Losing access:** checked before each sync and every six hours. `repositories.access_lost_at` then blocks every read
+  (`ensure_access`), until a check succeeds again. If GitHub cannot be reached, nothing changes.
 
 ### Parsing (Phase 3, implemented)
 

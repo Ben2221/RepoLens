@@ -2,7 +2,7 @@
 
 PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 
-## Current state (Phase 10, no schema change)
+## Current state (Phase 11)
 
 | Migration | Content |
 |---|---|
@@ -15,6 +15,23 @@ PostgreSQL 16 with the `vector` (pgvector), `pg_trgm` and `citext` extensions.
 | `0007` conversations | `conversations`, `messages`, `message_citations`, `llm_usage` |
 | `0008` incremental | `ingestion_jobs.changes` (jsonb); `conversations.version_id` without `ON DELETE CASCADE` |
 | `0009` code graph | `resolved_edges`; `repository_versions.graph_version`; reference kind `use`; `linking` job stage |
+| `0010` private repositories + RLS | `github_accounts`; `repositories.private`, `repositories.access_lost_at`; role `repolens_app` with policies |
+
+### Row-level security (Phase 11)
+
+For a signed-in user, every API transaction starts by switching to the role `repolens_app` and setting
+`app.user_id` (`bind_tenant` in `infra/db.py`); both end with the transaction. The role cannot log in and sees:
+
+| Tables | Rows |
+|---|---|
+| `github_accounts`, `repositories`, `conversations`, `llm_usage` | the user's own |
+| `ingestion_jobs`, `repository_versions`, `version_files`, `resolved_edges`, `messages`, `message_citations` | those below a visible row |
+| `files`, `code_symbols`, `symbol_references`, `code_chunks`, `chunk_embeddings`, `embedding_models` | all; queries must join `version_files` (ADR-046) |
+| `users`, `refresh_tokens` | none |
+
+Workers and migrations connect as the owner of the tables, whom policies do not restrict. **A new table needs a
+`GRANT`, and a policy if it belongs to users**; `test_every_table_is_accounted_for` fails otherwise. Creating the role
+needs a superuser or `CREATEROLE`, and the migration needs PostgreSQL 16. Roles are not part of a dump (`deploy/restore.sh` creates it).
 
 ### Phase 2 tables
 

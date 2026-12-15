@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import IO, Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -143,7 +143,7 @@ class GitHubClient:
         resp = self._request("GET", f"/repos/{ref.owner}/{ref.name}")
         if resp.status_code == 404:
             raise RepositoryNotFound(f"Repository {ref.full_name} not found or not public")
-        self._raise_for_status(resp)
+        raise_for_status(resp)
         data: dict[str, Any] = resp.json()
         return GitHubRepository(
             id=int(data["id"]),
@@ -162,7 +162,7 @@ class GitHubClient:
         )
         if resp.status_code in (404, 422):
             raise CommitNotFound(f"Ref {git_ref!r} not found in {ref.full_name}")
-        self._raise_for_status(resp)
+        raise_for_status(resp)
         sha = resp.text.strip()
         if not _SHA_RE.match(sha):
             raise GitHubUnavailable("GitHub returned an unexpected commit id")
@@ -187,7 +187,7 @@ class GitHubClient:
         with self._client.stream("GET", f"/repos/{ref.owner}/{ref.name}/tarball/{sha}") as resp:
             if resp.status_code == 404:
                 raise CommitNotFound(f"Archive for {sha} not found")
-            self._raise_for_status(resp)
+            raise_for_status(resp)
             declared = resp.headers.get("content-length")
             if declared and declared.isdigit() and int(declared) > max_bytes:
                 raise RepositoryTooLarge("Repository archive exceeds the download limit")
@@ -203,6 +203,26 @@ class GitHubClient:
         dest.seek(0)
         return written
 
+    def user_can_read(self, ref: RepoRef, github_user_id: int) -> bool:
+        """Whether this GitHub account may read the repository (directly, through a team
+        or through its organization). Needs a token that can read the repository."""
+        resp = self._request("GET", f"/user/{github_user_id}")
+        if resp.status_code == 404:
+            return False  # the account was deleted
+        raise_for_status(resp)
+        # Logins can change hands after a rename; that is why the numeric id is stored,
+        # and why the answer below must be about the same id.
+        login = quote(str(resp.json()["login"]), safe="")
+        resp = self._request(
+            "GET", f"/repos/{ref.owner}/{ref.name}/collaborators/{login}/permission"
+        )
+        if resp.status_code == 404:
+            return False
+        raise_for_status(resp)
+        data: dict[str, Any] = resp.json()
+        same_user = (data.get("user") or {}).get("id") == github_user_id
+        return same_user and data.get("permission") in ("admin", "write", "read")
+
     # --- Helpers ------------------------------------------------------------------------
 
     def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
@@ -213,21 +233,21 @@ class GitHubClient:
         except httpx.TransportError as exc:
             raise GitHubUnavailable("Network error talking to GitHub") from exc
 
-    @staticmethod
-    def _raise_for_status(resp: httpx.Response) -> None:
-        if resp.status_code < 400:
-            return
-        remaining = resp.headers.get("x-ratelimit-remaining")
-        if resp.status_code == 429 or (resp.status_code == 403 and remaining == "0"):
-            reset = resp.headers.get("x-ratelimit-reset", "")
-            retry = resp.headers.get("retry-after", "")
-            wait: int | None = None
-            if retry.isdigit():
-                wait = int(retry)
-            elif reset.isdigit():
-                wait = max(1, int(reset) - int(time.time()))
-            raise GitHubRateLimited("GitHub API rate limit exceeded", retry_after_s=wait)
-        if resp.status_code >= 500:
-            raise GitHubUnavailable(f"GitHub returned {resp.status_code}")
-        # Other 4xx (bad token, legal takedown...) will not fix themselves: permanent.
-        raise IngestionError(f"Unexpected GitHub response {resp.status_code}")
+
+def raise_for_status(resp: httpx.Response) -> None:
+    if resp.status_code < 400:
+        return
+    remaining = resp.headers.get("x-ratelimit-remaining")
+    if resp.status_code == 429 or (resp.status_code == 403 and remaining == "0"):
+        reset = resp.headers.get("x-ratelimit-reset", "")
+        retry = resp.headers.get("retry-after", "")
+        wait: int | None = None
+        if retry.isdigit():
+            wait = int(retry)
+        elif reset.isdigit():
+            wait = max(1, int(reset) - int(time.time()))
+        raise GitHubRateLimited("GitHub API rate limit exceeded", retry_after_s=wait)
+    if resp.status_code >= 500:
+        raise GitHubUnavailable(f"GitHub returned {resp.status_code}")
+    # Other 4xx (bad token, legal takedown...) will not fix themselves: permanent.
+    raise IngestionError(f"Unexpected GitHub response {resp.status_code}")

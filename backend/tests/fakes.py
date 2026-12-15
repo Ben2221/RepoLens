@@ -8,6 +8,7 @@ from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import IO
 
+from app.modules.github.app_client import AuthorizationRejectedError, GitHubIdentity
 from app.modules.ingestion.errors import IngestionError, RepositoryNotFound
 from app.modules.ingestion.github import GitHubRepository, RepoRef
 from app.modules.rag.llm import LLMEvent, LLMRequest, StreamEnd, TextDelta
@@ -97,6 +98,34 @@ class FakeGitHub:
 
     def __exit__(self, *_exc: object) -> None:
         pass
+
+
+class FakeGitHubApp:
+    """Implements the subset of GitHubApp that the API and the pipeline use."""
+
+    install_url = "https://github.com/apps/fake/installations/new"
+
+    def __init__(self, github: FakeGitHub) -> None:
+        self._github = github
+        self.accounts: dict[str, GitHubIdentity] = {}  # code from the redirect -> who it is
+        self.readers: dict[str, set[int]] = {}  # private repository -> GitHub user ids
+        self.fail_next: list[IngestionError] = []
+
+    def authorize_url(self, *, state: str, code_challenge: str) -> str:
+        return f"https://github.com/login/oauth/authorize?state={state}&c={code_challenge}"
+
+    def identify(self, *, code: str, code_verifier: str) -> GitHubIdentity:
+        if code not in self.accounts:
+            raise AuthorizationRejectedError("GitHub did not accept the sign-in")
+        return self.accounts[code]
+
+    def open_repository(
+        self, ref: RepoRef, *, github_user_id: int, repository_id: int | None = None
+    ) -> FakeGitHub | None:
+        if self.fail_next:
+            raise self.fail_next.pop(0)
+        allowed = github_user_id in self.readers.get(ref.full_name.lower(), set())
+        return self._github if allowed else None
 
 
 class RecordingQueue:

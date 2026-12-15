@@ -1,0 +1,105 @@
+# One server, everything in containers. Guide: docs/DEPLOYMENT.md
+#   docker compose -f deploy/compose.yml up -d --build
+# Only Caddy is reachable from outside; it gets and renews the TLS certificate by itself.
+name: repolens-prod
+
+x-backend: &backend
+  build:
+    context: ../backend
+    args:
+      UV_EXTRAS: ${REPOLENS_UV_EXTRAS:-}
+  restart: unless-stopped
+  env_file: .env
+  environment: &backend-env
+    REPOLENS_ENV: production
+    REPOLENS_LOG_JSON: "true"
+    REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:${POSTGRES_PASSWORD:?}@db:5432/repolens
+    REPOLENS_REDIS_URL: redis://redis:6379/0
+    REPOLENS_PUBLIC_URL: https://${DOMAIN:?}
+    REPOLENS_CORS_ORIGINS: '["https://${DOMAIN:?}"]'
+  volumes: [models:/models]
+  logging: &logging
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on: [api, web]
+    logging: *logging
+
+  web:
+    build: ../frontend
+    restart: unless-stopped
+    logging: *logging
+
+  api:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      # Only Caddy can reach this port, and it replaces a client's own X-Forwarded-For.
+      FORWARDED_ALLOW_IPS: "*"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.worker", "worker", "--loglevel=INFO", "--concurrency=2"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  # Exactly one: it schedules cleanup and the access checks of private repositories.
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "app.worker", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    depends_on:
+      redis: { condition: service_healthy }
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: repolens
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: repolens
+    volumes: [pgdata:/var/lib/postgresql/data]
+    shm_size: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U repolens -d repolens"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+volumes:
+  caddydata:
+  pgdata:
+  redisdata:
+  models:

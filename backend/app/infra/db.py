@@ -11,16 +11,18 @@ Design notes
   Postgres instead of holding a pool connection forever.
 * Transactions are explicit: services call ``session.commit()``. If a request
   fails, the session is closed without commit, which rolls back.
+* Row-level security: ``bind_tenant`` makes a session act for one user. See ADR-046.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import DateTime, MetaData, create_engine, func
+from sqlalchemy import Connection, DateTime, MetaData, create_engine, event, func, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -28,7 +30,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, SessionTransaction, mapped_column
 
 from app.core.config import Settings
 
@@ -68,6 +70,9 @@ def create_api_engine(settings: Settings) -> AsyncEngine:
             "server_settings": {
                 "statement_timeout": str(settings.db_statement_timeout_ms),
                 "application_name": "repolens-api",
+                # Compiling a plan costs more than it saves on queries of a few milliseconds,
+                # and the planner's cost estimates for full-text search are far too high.
+                "jit": "off",
             }
         },
     )
@@ -92,3 +97,30 @@ async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
     factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     async with factory() as session:
         yield session
+
+
+# --- Row-level security ---------------------------------------------------------------
+
+# Created by migration 0010: no login, owns nothing, sees only rows its policies allow.
+APP_ROLE = "repolens_app"
+_TENANT = "tenant_user_id"
+# Both settings end with the transaction, so a pooled connection carries nothing over.
+_ACT_FOR_USER = text(
+    f"SELECT set_config('role', '{APP_ROLE}', true), set_config('app.user_id', :user_id, true)"
+)
+
+
+async def bind_tenant(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """From now on, Postgres shows this session only what belongs to ``user_id``."""
+    session.info[_TENANT] = str(user_id)
+    if session.in_transaction():  # later transactions: see the listener below
+        await session.execute(_ACT_FOR_USER, {"user_id": str(user_id)})
+
+
+@event.listens_for(Session, "after_begin")
+def _act_for_tenant(
+    session: Session, _transaction: SessionTransaction, connection: Connection
+) -> None:
+    user_id = session.info.get(_TENANT)
+    if user_id is not None:
+        connection.execute(_ACT_FOR_USER, {"user_id": user_id})

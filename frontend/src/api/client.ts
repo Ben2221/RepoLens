@@ -183,9 +183,14 @@ const MESSAGES: Record<string, string> = {
   account_disabled: "This account is disabled.",
   email_taken: "An account with this email already exists. Sign in instead.",
   invalid_repository_url: "That is not a GitHub repository. Use a link or owner/name.",
-  repository_not_found: "GitHub has no public repository with that name.",
+  repository_not_found: "GitHub has no repository with that name that you can access here.",
   repository_already_connected: "This repository is already in your list.",
-  private_repository_unsupported: "Private repositories are not supported yet.",
+  private_repository_unsupported:
+    "This repository is private. This server only supports public ones.",
+  repository_access_lost:
+    "Your GitHub account has no access to this private repository. Once it has, choose Update.",
+  github_state_invalid: "This sign-in at GitHub has expired. Link your account again.",
+  github_authorization_failed: "GitHub did not accept the sign-in. Link your account again.",
   repository_too_large: "This repository is too large to index.",
   repository_quota_exceeded: "You have reached the maximum number of repositories.",
   repository_not_ready: "This repository has not finished indexing yet.",

@@ -24,6 +24,8 @@ from app.core.errors import (
 )
 from app.core.logging import get_logger
 from app.modules.auth.models import User
+from app.modules.github.app_client import GitHubApp
+from app.modules.github.models import GitHubAccount
 from app.modules.ingestion.errors import (
     IngestionError,
     InvalidRepositoryUrl,
@@ -56,6 +58,15 @@ log = get_logger(__name__)
 ACTIVE_JOB_INDEX = "uq_ingestion_jobs_one_active_per_repository"
 
 
+def ensure_access(repo: Repository) -> None:
+    """Every read of a repository's content passes here (through ``resolve_version``)."""
+    if repo.access_lost_at is not None:
+        raise ForbiddenError(
+            "Your GitHub account has no access to this private repository any more",
+            code="repository_access_lost",
+        )
+
+
 class RepositoryService:
     def __init__(
         self,
@@ -63,11 +74,13 @@ class RepositoryService:
         settings: Settings,
         github: GitHubClient,
         queue: JobQueue,
+        github_app: GitHubApp | None = None,
     ) -> None:
         self._session = session
         self._settings = settings
         self._github = github
         self._queue = queue
+        self._github_app = github_app
 
     # --- Connect -------------------------------------------------------------------
 
@@ -86,7 +99,7 @@ class RepositoryService:
                 code="repository_quota_exceeded",
             )
 
-        meta = await self._fetch_metadata(ref)
+        meta = await self._fetch_metadata(user, ref)
 
         repo = Repository(
             owner_id=user.id,
@@ -96,6 +109,7 @@ class RepositoryService:
             default_branch=meta.default_branch,
             description=meta.description,
             size_kb=meta.size_kb,
+            private=meta.private,
         )
         self._session.add(repo)
         try:
@@ -114,23 +128,51 @@ class RepositoryService:
         log.info("repository_connected", repository_id=str(repo.id), full_name=repo.full_name)
         return repo, job
 
-    async def _fetch_metadata(self, ref: RepoRef) -> GitHubRepository:
+    async def _fetch_metadata(self, user: User, ref: RepoRef) -> GitHubRepository:
+        account = None
+        if self._github_app is not None:
+            account = await self._session.get(GitHubAccount, user.id)
         try:
-            meta: GitHubRepository = await run_in_threadpool(self._github.get_repository, ref)
+            meta = await run_in_threadpool(
+                self._find_on_github, ref, account.github_user_id if account else None
+            )
         except RepositoryNotFound as exc:
             raise NotFoundError(exc.detail, code=exc.code) from exc
+        except PrivateRepositoryUnsupported as exc:
+            raise UnprocessableError(exc.detail, code=exc.code) from exc
         except IngestionError as exc:
             headers = {"Retry-After": str(exc.retry_after_s)} if exc.retry_after_s else None
             raise ServiceUnavailableError(
                 "GitHub is unavailable, try again later", code=exc.code, headers=headers
             ) from exc
-        if meta.private:
-            err = PrivateRepositoryUnsupported("Only public repositories are supported")
-            raise UnprocessableError(err.detail, code=err.code)
         if meta.size_kb > self._settings.max_repo_size_kb:
             err2 = RepositoryTooLarge("Repository exceeds the configured size limit")
             raise UnprocessableError(err2.detail, code=err2.code)
         return meta
+
+    def _find_on_github(self, ref: RepoRef, github_user_id: int | None) -> GitHubRepository:
+        not_found = RepositoryNotFound(f"Repository {ref.full_name} not found or not accessible")
+        try:
+            meta: GitHubRepository | None = self._github.get_repository(ref)
+        except RepositoryNotFound:
+            meta = None
+        if meta is not None and not meta.private:
+            return meta
+        if self._github_app is None:
+            if meta is None:
+                raise not_found
+            raise PrivateRepositoryUnsupported("Only public repositories are supported")
+        # A private repository, or none. Unless the user has access, the answer is the same
+        # for both; that the server's own token may see it (meta) must not show either.
+        client = (
+            self._github_app.open_repository(ref, github_user_id=github_user_id)
+            if github_user_id is not None
+            else None
+        )
+        if client is None:
+            raise not_found
+        with client:
+            return client.get_repository(ref)
 
     # --- Read ----------------------------------------------------------------------------
 
@@ -246,6 +288,7 @@ class RepositoryService:
     async def resolve_version(
         self, repo: Repository, version_id: uuid.UUID | None
     ) -> RepositoryVersion:
+        ensure_access(repo)
         target = version_id or repo.active_version_id
         if target is None:
             raise ConflictError("Repository has not been indexed yet", code="repository_not_ready")

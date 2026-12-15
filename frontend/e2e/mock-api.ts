@@ -78,6 +78,7 @@ const accounts = new Map([["demo@example.com", PASSWORD]]);
 const jobPolls = new Map<string, number>();
 let repositories: S["RepositoryOut"][] = [];
 let conversations: S["ConversationOut"][] = [];
+let githubLogin: string | null = null;
 const messages = new Map<string, S["MessageOut"][]>(); // oldest first
 
 const version = (): S["VersionOut"] => ({
@@ -98,6 +99,8 @@ const repository = (full_name: string, description: string): S["RepositoryOut"] 
   default_branch: "main",
   description,
   size_kb: 12,
+  private: false,
+  access_lost_at: null,
   created_at: NOW,
   html_url: `https://github.com/${full_name}`,
   active_version: version(),
@@ -122,6 +125,7 @@ const job = (repository_id: string): S["JobOut"] => ({
 });
 
 function reset() {
+  githubLogin = null;
   repositories = [repository("acme/shop", "A small demo shop")];
   conversations = [];
   messages.clear();
@@ -425,6 +429,28 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<unknow
   if (!accessTokens.has((req.headers.authorization ?? "").replace("Bearer ", "")))
     return problem(res, 401, "token_expired");
 
+  // Stands in for GitHub: "links" without leaving the app. The code decides the outcome.
+  const githubAccount = (): S["GitHubAccountOut"] => ({
+    enabled: true,
+    login: githubLogin,
+    install_url: "https://github.com/apps/mock/installations/new",
+  });
+  if (route === "GET /github/account") return json(res, 200, githubAccount());
+  if (route === "POST /github/authorization")
+    return json(res, 200, {
+      url: "/github/callback?code=good&state=mock",
+    } satisfies S["AuthorizationOut"]);
+  if (route === "POST /github/authorization/complete") {
+    if (body.code !== "good") return problem(res, 400, "github_authorization_failed");
+    githubLogin = "octo-dev";
+    return json(res, 200, githubAccount());
+  }
+  if (route === "DELETE /github/account") {
+    githubLogin = null;
+    for (const r of repositories) if (r.private) r.access_lost_at = NOW;
+    return json(res, 204);
+  }
+
   if (route === "GET /repositories")
     return json(res, 200, {
       items: repositories.map(poll),
@@ -435,7 +461,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<unknow
     if (!name.includes("/")) return problem(res, 422, "invalid_repository_url");
     if (repositories.some((r) => r.full_name === name))
       return problem(res, 409, "repository_already_connected");
-    const added = { ...repository(name, ""), active_version: null };
+    const isPrivate = name.endsWith("/private");
+    if (isPrivate && githubLogin === null) return problem(res, 404, "repository_not_found");
+    const added = { ...repository(name, ""), private: isPrivate, active_version: null };
     added.latest_job = job(added.id);
     repositories.unshift(added);
     return json(res, 202, {

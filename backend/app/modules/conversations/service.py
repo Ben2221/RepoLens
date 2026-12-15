@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.errors import ConflictError, NotFoundError, RateLimitedError
 from app.core.logging import get_logger
+from app.infra.db import bind_tenant
 from app.modules.auth.models import User
 from app.modules.conversations.models import (
     ONE_STREAMING_INDEX,
@@ -43,7 +44,7 @@ from app.modules.rag.llm import LLMProvider, LLMRequest
 from app.modules.rag.prompts import CURRENT, PROMPTS, build_messages, fit_history
 from app.modules.rag.retrieve import retrieve_context, search_query
 from app.modules.repositories.models import Repository, VersionStatus
-from app.modules.repositories.service import RepositoryService
+from app.modules.repositories.service import RepositoryService, ensure_access
 from app.modules.retrieval.rerank import Reranker
 from app.shared.clock import utcnow
 from app.shared.pagination import Page
@@ -134,6 +135,12 @@ class ConversationService:
             raise NotFoundError("Conversation not found")
         return conversation
 
+    async def _get_readable(self, user: User, conversation_id: uuid.UUID) -> Conversation:
+        """For everything that shows code: answers quote it."""
+        conversation = await self.get_owned(user, conversation_id)
+        ensure_access(await self._repositories.get_owned(user, conversation.repository_id))
+        return conversation
+
     async def list_for_user(
         self,
         user: User,
@@ -165,7 +172,7 @@ class ConversationService:
         self, user: User, conversation_id: uuid.UUID, *, cursor: uuid.UUID | None, limit: int
     ) -> Page[MessageOut]:
         """Newest first: a chat window opens at the end of the conversation."""
-        await self.get_owned(user, conversation_id)
+        await self._get_readable(user, conversation_id)
         stmt = select(Message).where(Message.conversation_id == conversation_id)
         if cursor is not None:
             stmt = stmt.where(Message.id < cursor)
@@ -194,7 +201,7 @@ class ConversationService:
         reranker: Reranker | None = None,
     ) -> PendingAnswer:
         settings = self._settings
-        conversation = await self.get_owned(user, conversation_id)
+        conversation = await self._get_readable(user, conversation_id)
         await self._check_token_budget(user)
         # Before the search: a duplicate click should not pay for an embedding.
         # The unique index below decides races that slip past this check.
@@ -326,6 +333,7 @@ async def _save_answer(
     result: AnswerResult,
 ) -> None:
     async with session_factory() as session:
+        await bind_tenant(session, user_id)
         if result.model is not None and (result.input_tokens or result.output_tokens):
             session.add(
                 LLMUsage(

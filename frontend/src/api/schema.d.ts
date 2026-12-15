@@ -140,6 +140,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/github/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Github Account */
+        get: operations["get_github_account_api_v1_github_account_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Unlink Github Account
+         * @description Private repositories cannot be read any more until an account with access is linked.
+         */
+        delete: operations["unlink_github_account_api_v1_github_account_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github/authorization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Github Authorization
+         * @description The address at GitHub where the user confirms who they are. GitHub then redirects to
+         *     ``/github/callback`` of the web app with a ``code`` and the ``state``.
+         */
+        post: operations["start_github_authorization_api_v1_github_authorization_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github/authorization/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete Github Authorization */
+        post: operations["complete_github_authorization_api_v1_github_authorization_complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{job_id}": {
         parameters: {
             query?: never;
@@ -186,8 +245,8 @@ export interface paths {
         put?: never;
         /**
          * Connect Repository
-         * @description Connect a public GitHub repository. Indexing runs asynchronously:
-         *     poll ``GET /jobs/{job_id}`` for progress.
+         * @description Connect a GitHub repository; a private one needs a linked GitHub account (see
+         *     ``/github/account``). Indexing runs asynchronously: poll ``GET /jobs/{job_id}``.
          */
         post: operations["connect_repository_api_v1_repositories_post"];
         delete?: never;
@@ -491,6 +550,11 @@ export interface components {
              */
             content: string;
         };
+        /** AuthorizationOut */
+        AuthorizationOut: {
+            /** Url */
+            url: string;
+        };
         /** ChunkOut */
         ChunkOut: {
             /** Content */
@@ -534,6 +598,13 @@ export interface components {
             start_line: number;
             /** Symbol */
             symbol: string | null;
+        };
+        /** CompleteAuthorizationRequest */
+        CompleteAuthorizationRequest: {
+            /** Code */
+            code: string;
+            /** State */
+            state: string;
         };
         /** ConnectRepositoryRequest */
         ConnectRepositoryRequest: {
@@ -649,6 +720,18 @@ export interface components {
             path: string;
             /** Symbols */
             symbols: components["schemas"]["SymbolOut"][];
+        };
+        /**
+         * GitHubAccountOut
+         * @description ``enabled`` is false if this installation of RepoLens has no GitHub App.
+         */
+        GitHubAccountOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Install Url */
+            install_url?: string | null;
+            /** Login */
+            login?: string | null;
         };
         /** GraphLink */
         GraphLink: {
@@ -990,6 +1073,8 @@ export interface components {
         };
         /** RepositoryOut */
         RepositoryOut: {
+            /** Access Lost At */
+            access_lost_at: string | null;
             active_version?: components["schemas"]["VersionOut"] | null;
             /**
              * Created At
@@ -1010,6 +1095,8 @@ export interface components {
              */
             id: string;
             latest_job?: components["schemas"]["JobOut"] | null;
+            /** Private */
+            private: boolean;
             /** Provider */
             provider: string;
             /** Size Kb */
@@ -1873,6 +1960,196 @@ export interface operations {
             };
         };
     };
+    get_github_account_api_v1_github_account_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubAccountOut"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    unlink_github_account_api_v1_github_account_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    start_github_authorization_api_v1_github_authorization_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    complete_github_authorization_api_v1_github_authorization_complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubAccountOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     get_job_api_v1_jobs__job_id__get: {
         parameters: {
             query?: never;
@@ -2062,6 +2339,15 @@ export interface operations {
             };
             /** @description Validation error */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

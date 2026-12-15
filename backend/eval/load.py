@@ -60,7 +60,12 @@ from app.modules.embeddings.registry import hnsw_index_name
 from app.modules.graph.models import ResolvedEdge
 from app.modules.parsing.models import CodeSymbol
 from app.modules.repositories.models import File, RepositoryVersion
-from app.modules.retrieval.retrievers import ModelRef, SearchFilters, vector_search
+from app.modules.retrieval.retrievers import (
+    FULLTEXT_SQL,
+    ModelRef,
+    SearchFilters,
+    vector_search,
+)
 from app.modules.retrieval.searcher import HybridSearcher, SearchMode
 from eval.dataset import Dataset, load_dataset
 from eval.metrics import mean, percentile
@@ -97,6 +102,7 @@ class Scale:
     search: dict[str, Latency] = field(default_factory=dict)
     vector_recall: float = 0.0
     hnsw_used: bool = False
+    slowest_plan: str = ""  # EXPLAIN ANALYZE of the slowest full-text query
     # scenario -> concurrency -> result
     api: dict[str, dict[int, LoadResult]] = field(default_factory=dict)
 
@@ -251,11 +257,12 @@ def vacuum(engine: Engine) -> None:
 
 async def measure_search(
     settings: Settings, embedder: EmbeddingProvider, version_id: uuid.UUID, dataset: Dataset
-) -> tuple[dict[str, Latency], float, bool]:
+) -> tuple[dict[str, Latency], float, bool, str]:
     engine = create_api_engine(settings)
     factory = create_session_factory(engine)
     try:
         latencies: dict[str, Latency] = {}
+        slowest = (0.0, "")
         for mode in MODES:
             times: list[float] = []
             for round_no in range(4):  # the first one warms caches and is not counted
@@ -266,6 +273,8 @@ async def measure_search(
                         )
                     if round_no:
                         times.append(outcome.took_ms)
+                        if mode is SearchMode.FULLTEXT:
+                            slowest = max(slowest, (outcome.took_ms, q.query))
             latencies[mode.value] = Latency.of(times)
 
         async with factory() as session:
@@ -290,9 +299,23 @@ async def measure_search(
                 }
                 recalls.append(len(found[True] & found[False]) / max(1, len(found[True])))
             after = await _index_scans(session, hnsw_index_name(model_id))
-        return latencies, mean(recalls), after > before
+            plan = await explain_fulltext(session, version_id, slowest[1], settings)
+        return latencies, mean(recalls), after > before, plan
     finally:
         await engine.dispose()
+
+
+async def explain_fulltext(
+    session: AsyncSession, version_id: uuid.UUID, query: str, settings: Settings
+) -> str:
+    """Where the time of one query goes. Kept in the report because the development
+    machine has no Postgres to ask."""
+    sql = FULLTEXT_SQL.format(filters="")
+    rows = await session.execute(
+        text(f"EXPLAIN (ANALYZE, BUFFERS) {sql}"),
+        {"q": query, "version_id": version_id, "limit": settings.search_candidates},
+    )
+    return f"{query}\n\n" + "\n".join(rows.scalars())
 
 
 async def _nearest(
@@ -462,6 +485,9 @@ def render(settings: Settings, model: str, indexing: dict[str, float], scales: l
                     f"| {s.copies} | {name} | {clients} | {r.requests_per_s} | {lat.p50} | "
                     f"{lat.p95} | {lat.p99} | {errors} |"
                 )
+    for s in scales:
+        lines += ["", f"## Slowest full-text query, {s.copies} copies", ""]
+        lines += ["```text", s.slowest_plan, "```"]
     return "\n".join(lines) + "\n"
 
 
@@ -506,7 +532,7 @@ def run_load(
             with engine.connect() as conn:
                 total = int(conn.scalar(text("SELECT count(*) FROM code_chunks")) or 0)
             scale = Scale(copies, total)
-            scale.search, scale.vector_recall, scale.hnsw_used = asyncio.run(
+            scale.search, scale.vector_recall, scale.hnsw_used, scale.slowest_plan = asyncio.run(
                 measure_search(settings, embedder, version_id, dataset)
             )
             if port is not None:
@@ -538,6 +564,7 @@ def _plain(scale: Scale) -> dict[str, Any]:
         "search_ms": {k: vars(v) for k, v in scale.search.items()},
         "vector_recall": scale.vector_recall,
         "hnsw_used": scale.hnsw_used,
+        "slowest_plan": scale.slowest_plan,
         "api": {
             name: {
                 c: {"rps": r.requests_per_s, "ms": vars(r.latency), "errors": r.errors}

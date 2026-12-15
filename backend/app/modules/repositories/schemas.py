@@ -43,6 +43,9 @@ class RepositoryOut(BaseModel):
     default_branch: str
     description: str | None
     size_kb: int
+    private: bool
+    # Set while the owner has no access to the private repository on GitHub.
+    access_lost_at: datetime | None
     created_at: datetime
     active_version: VersionOut | None = None
     latest_job: JobOut | None = None

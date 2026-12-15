@@ -59,11 +59,15 @@ from app.modules.embeddings.stage import (
     store_embeddings,
     version_embedding_stats,
 )
+from app.modules.github.app_client import GitHubApp
 from app.modules.graph.stage import graph_stats, is_linked, resolve_version, store_edges
+from app.modules.ingestion.access import open_private, set_access
 from app.modules.ingestion.archive import ArchiveLimits, ArchiveStats, iter_archive
 from app.modules.ingestion.errors import (
     IngestionError,
     PrivateRepositoryUnsupported,
+    RepositoryAccessLost,
+    RepositoryNotFound,
     RepositoryTooLarge,
 )
 from app.modules.ingestion.filters import FileFilter
@@ -107,6 +111,7 @@ class IngestionDeps:
     github_factory: Callable[[], GitHubClient]
     file_filter: FileFilter = field(default_factory=FileFilter)
     parsers: AdapterRegistry = field(default_factory=get_registry)
+    github_app: GitHubApp | None = None  # None: public repositories only
     # None = build from settings (create_provider). Tests inject a fake.
     embeddings_factory: Callable[[], EmbeddingProvider] | None = None
     clock: Clock = utcnow
@@ -314,11 +319,25 @@ class _Run:
             if repo is None:
                 raise IngestionError("Repository was deleted")
             ref = parse_github_url(repo.full_name)
+            was_private = repo.private
+            private_client = (
+                open_private(session, self.deps.github_app, repo) if was_private else None
+            )
 
-        with self.deps.github_factory() as gh:
-            meta = gh.get_repository(ref)
-            if meta.private:
-                raise PrivateRepositoryUnsupported("Repository is no longer public")
+        # Without private access, a formerly private repository may have become public.
+        with private_client or self.deps.github_factory() as gh:
+            try:
+                meta = gh.get_repository(ref)
+            except RepositoryNotFound as exc:
+                if was_private:
+                    raise self._access_lost() from exc
+                raise
+            if meta.private and private_client is None:
+                if was_private:
+                    raise self._access_lost()
+                raise PrivateRepositoryUnsupported(
+                    "Repository is no longer public. Remove it and add it again"
+                )
             if meta.size_kb > self.s.max_repo_size_kb:
                 raise RepositoryTooLarge("Repository exceeds the configured size limit")
             sha = gh.resolve_commit(ref, meta.default_branch)
@@ -356,6 +375,13 @@ class _Run:
 
     # --- steps ---
 
+    def _access_lost(self) -> RepositoryAccessLost:
+        with self.deps.session_factory() as session:
+            _fenced_update(session, self.claim, heartbeat_at=self.deps.clock())
+            set_access(session, self.claim.repository_id, self.deps.clock())
+            session.commit()
+        return RepositoryAccessLost("The owner has no access to this private repository on GitHub")
+
     def _upsert_version(self, meta: Any, sha: str) -> tuple[uuid.UUID, bool]:
         with self.deps.session_factory() as session:
             # Fence first, as in every write: the job row is locked before anything
@@ -369,6 +395,8 @@ class _Run:
                     default_branch=meta.default_branch,
                     description=meta.description,
                     size_kb=meta.size_kb,
+                    private=meta.private,
+                    access_lost_at=None,
                 )
             )
             session.execute(

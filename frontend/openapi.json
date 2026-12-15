@@ -17,6 +17,19 @@
         "title": "AskRequest",
         "type": "object"
       },
+      "AuthorizationOut": {
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "AuthorizationOut",
+        "type": "object"
+      },
       "ChunkOut": {
         "properties": {
           "content": {
@@ -130,6 +143,29 @@
           "symbol"
         ],
         "title": "CitationOut",
+        "type": "object"
+      },
+      "CompleteAuthorizationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ],
+        "title": "CompleteAuthorizationRequest",
         "type": "object"
       },
       "ConnectRepositoryRequest": {
@@ -443,6 +479,42 @@
           "symbols"
         ],
         "title": "FileOutlineOut",
+        "type": "object"
+      },
+      "GitHubAccountOut": {
+        "description": "``enabled`` is false if this installation of RepoLens has no GitHub App.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "install_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Url"
+          },
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "GitHubAccountOut",
         "type": "object"
       },
       "GraphLink": {
@@ -1369,6 +1441,18 @@
       },
       "RepositoryOut": {
         "properties": {
+          "access_lost_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Lost At"
+          },
           "active_version": {
             "anyOf": [
               {
@@ -1423,6 +1507,10 @@
               }
             ]
           },
+          "private": {
+            "title": "Private",
+            "type": "boolean"
+          },
           "provider": {
             "title": "Provider",
             "type": "string"
@@ -1439,6 +1527,8 @@
           "default_branch",
           "description",
           "size_kb",
+          "private",
+          "access_lost_at",
           "created_at",
           "html_url"
         ],
@@ -2987,6 +3077,233 @@
         ]
       }
     },
+    "/api/v1/github/account": {
+      "delete": {
+        "description": "Private repositories cannot be read any more until an account with access is linked.",
+        "operationId": "unlink_github_account_api_v1_github_account_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unlink Github Account",
+        "tags": [
+          "github"
+        ]
+      },
+      "get": {
+        "operationId": "get_github_account_api_v1_github_account_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Github Account",
+        "tags": [
+          "github"
+        ]
+      }
+    },
+    "/api/v1/github/authorization": {
+      "post": {
+        "description": "The address at GitHub where the user confirms who they are. GitHub then redirects to\n``/github/callback`` of the web app with a ``code`` and the ``state``.",
+        "operationId": "start_github_authorization_api_v1_github_authorization_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Github Authorization",
+        "tags": [
+          "github"
+        ]
+      }
+    },
+    "/api/v1/github/authorization/complete": {
+      "post": {
+        "operationId": "complete_github_authorization_api_v1_github_authorization_complete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteAuthorizationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Complete Github Authorization",
+        "tags": [
+          "github"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}": {
       "get": {
         "operationId": "get_job_api_v1_jobs__job_id__get",
@@ -3189,7 +3506,7 @@
         ]
       },
       "post": {
-        "description": "Connect a public GitHub repository. Indexing runs asynchronously:\npoll ``GET /jobs/{job_id}`` for progress.",
+        "description": "Connect a GitHub repository; a private one needs a linked GitHub account (see\n``/github/account``). Indexing runs asynchronously: poll ``GET /jobs/{job_id}``.",
         "operationId": "connect_repository_api_v1_repositories_post",
         "requestBody": {
           "content": {
@@ -3251,6 +3568,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too Many Requests"
           },
           "500": {
             "content": {

@@ -33,6 +33,12 @@ class PrivateRepositoryUnsupported(IngestionError):
     code = "private_repository_unsupported"
 
 
+class RepositoryAccessLost(IngestionError):
+    """The owner of a private repository cannot (or can no longer) read it on GitHub."""
+
+    code = "repository_access_lost"
+
+
 class RepositoryTooLarge(IngestionError):
     code = "repository_too_large"
 

@@ -20,6 +20,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -30,6 +31,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -82,6 +84,10 @@ class Repository(TimestampMixin, Base):
     default_branch: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     size_kb: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    private: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
+    # Private repositories: since when the owner has no access on GitHub any more. While it
+    # is set, nothing of the repository can be read (see ingestion/access.py).
+    access_lost_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Circular FK (versions reference repositories too), so it is added with
     # ALTER TABLE after both tables exist (use_alter).
     active_version_id: Mapped[uuid.UUID | None] = mapped_column(

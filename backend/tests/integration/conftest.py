@@ -48,6 +48,7 @@ TRUNCATE_TABLES = (
     "code_symbols",
     "version_files",
     "files",
+    "github_accounts",
     "ingestion_jobs",
     "repository_versions",
     "repositories",

@@ -79,7 +79,7 @@ Accepted trade-offs (revisit later):
 | SSRF via provider URL | Base URLs are deployment configuration, never user input; redirects not followed | `_HttpEmbeddings` |
 | Cost exhaustion | Per-job estimated-token budget; dedupe means repeated content is free; per-file chunk cap; request size caps (inputs and tokens) | settings, `pipeline._embed` |
 | Worker blocked by rate limits | In-client retries capped at 20 s waits; longer `Retry-After` is handed to the job's backoff instead of sleeping | `_HttpEmbeddings._post` |
-| Data sent to third parties | Only public repositories are indexed in the MVP; with a real provider, chunk text (and file paths in headers) goes to that provider. The `fake` provider sends nothing. Must be revisited before private repositories (Phase 11). | by design |
+| Data sent to third parties | Only public repositories are indexed in the MVP; with a real provider, chunk text (and file paths in headers) goes to that provider. The `fake` provider sends nothing. Private repositories need explicit consent (Phase 11). | by design |
 | Runtime DDL | Only integers from our own table are formatted into the HNSW `CREATE INDEX`; serialised by an advisory lock | `registry.py` |
 | Chunker crash on hostile input | Per-file isolation (file gets no chunks, marked done); giant lines split by binary search; chunk count capped | `chunking/stage.py`, `chunker.py` |
 
@@ -102,7 +102,7 @@ Accepted trade-offs (revisit later):
 | Cost exhaustion | Questions per minute and tokens per 24 hours per user; usage survives deleting conversations; one answer at a time per conversation; limits on context, output and time; the model is stopped when the client leaves | `service.py`, `answer.py` |
 | Cross-tenant access | Conversations are looked up by `user_id` (others get 404); the search uses the version pinned after an ownership check | `ConversationService` |
 | Provider error details leaking | Clients get a stable code; provider messages are neither returned nor logged (they can echo the prompt) | `llm.py` |
-| Data sent to third parties | With `anthropic`, the question, recent turns and retrieved code of public repositories go to Anthropic. The default `fake` provider sends nothing. Revisit before private repositories (Phase 11) | by design |
+| Data sent to third parties | With `anthropic`, the question, recent turns and retrieved code of public repositories go to Anthropic. The default `fake` provider sends nothing. Private repositories need explicit consent (Phase 11) | by design |
 | Unsafe Markdown in answers | Answers are untrusted text. The API returns them unchanged; the web app renders them under the rules of Phase 7 below | `components/answer.tsx` |
 
 ## Implemented (Phase 7: web app)
@@ -140,13 +140,32 @@ Accepted trade-offs (revisit later):
 Model files are not pinned to a revision: whoever controls the model repository could replace them. Pin or
 mirror them before using local models in production.
 
+## Implemented (Phase 11: private repositories, row-level security, deployment)
+
+| Threat | Control | Where |
+|---|---|---|
+| Theft of stored GitHub tokens | None are stored. The user's token is used once and revoked; installation tokens are made on demand and kept in memory. The App's private key is the one secret to protect | `github/app_client.py` |
+| Over-powerful token | Read-only, one repository, at most one hour | `open_repository` |
+| Reading a repository through somebody else's installation | The App having access is not enough: GitHub is asked for the permission of the linked user | `GitHubClient.user_can_read` |
+| Linking a foreign or recycled GitHub account | OAuth with PKCE; `state` is signed and names the user who started; accounts are compared by numeric id, not by login | `github/service.py` |
+| Finding out that a private repository exists | Same `404` for "private" and "missing"; attempts are rate limited | `RepositoryService._find_on_github` |
+| Keeping code after losing access | Checked before each sync and every 6 hours; then no content can be read. The rows stay until the user removes the repository. An outage of GitHub does not lock | `ingestion/access.py`, `ensure_access` |
+| Private code sent to an AI provider by accident | The app does not start with both configured unless an explicit setting allows it | `Settings._check_github_app` |
+| A query that forgets its owner check | Row-level security: Postgres returns no rows of other users | migration `0010`, `bind_tenant` |
+| Exposed services | Only Caddy publishes ports; HTTPS with HSTS; secrets in `deploy/.env` | `deploy/compose.yml` |
+
+Limits:
+
+* Row-level security protects against our own mistakes, not against SQL injection: injected SQL could switch the role
+  back. The content tables are not covered themselves (ADR-046).
+* Up to six hours can pass between losing access and the lock.
+* Dumps and the database volume are not encrypted by us. Use an encrypted disk.
+* Registration is open to anybody who can reach the server.
+
 ## Planned
 
 | Threat | Mitigation | Phase |
 |---|---|---|
-| XSS via rendered code/answers | `rehype-sanitize`, CSP, no `dangerouslySetInnerHTML` | 7 |
-| Cross-tenant leakage | All retrieval requires an ownership-checked `version_id`; cross-tenant tests; optional Postgres RLS | 2-11 |
-| Private repo tokens | GitHub App, envelope-encrypted tokens, never logged | 11 |
 | Code execution | Not performed. If ever added: isolated, resource-limited containers without network | n/a |
 
 ## Reporting
