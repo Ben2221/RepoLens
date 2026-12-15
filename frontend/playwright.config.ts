@@ -6,6 +6,7 @@ import { defineConfig, devices } from "@playwright/test";
  * full-stack: the running stack of docker-compose.yml, seeded by
  *             backend/scripts/seed_demo.py. Runs in CI.
  */
+// Only for webServer below: worker processes load this file too, without these arguments.
 const fullStack = process.argv.some((a) => a.includes("full-stack"));
 const MOCK_PORT = 8901;
 const PORT = 4173;
@@ -19,14 +20,21 @@ export default defineConfig({
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     ...devices["Desktop Chrome"],
-    baseURL: fullStack ? "http://localhost:8080" : `http://localhost:${PORT}`,
     trace: "retain-on-failure",
     // Use an installed browser instead of Playwright's own: PLAYWRIGHT_CHANNEL=chrome
     ...(process.env.PLAYWRIGHT_CHANNEL && { channel: process.env.PLAYWRIGHT_CHANNEL }),
   },
   projects: [
-    { name: "mocked", testMatch: "app.spec.ts" },
-    { name: "full-stack", testMatch: "full-stack.spec.ts" },
+    {
+      name: "mocked",
+      testMatch: "app.spec.ts",
+      use: { baseURL: `http://localhost:${PORT}` },
+    },
+    {
+      name: "full-stack",
+      testMatch: "full-stack.spec.ts",
+      use: { baseURL: "http://localhost:8080" },
+    },
   ],
   webServer: fullStack
     ? []
