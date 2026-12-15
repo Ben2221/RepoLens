@@ -14,7 +14,7 @@ Each phase ends with: tests passing, docs updated, summary, and approval before 
 | 7 | Frontend MVP | Auth, dashboard, explorer, search, chat with citations, Playwright | Yes | **Done**; verified in CI, including a browser test of the whole Docker stack. Connecting a real GitHub repository from the browser has no automated test. |
 | 8 | Incremental indexing | Sync, hash diff, reuse, GC, concurrency tests | Yes | **Done**; verified in CI |
 | 9 | Graph | Resolution, `resolved_edges`, recursive CTE traversal, impact, explorer UI | Post-MVP | **Done**; verified in CI. Adding graph neighbours to the context of answers moved to Phase 10, where its effect can be measured. |
-| 10 | Eval v2 + performance | Reranking, graph expansion of the context, faithfulness, load tests, documented results | Post-MVP | **Done**; verified in CI, results in TESTING.md. The load test found that the new full-text query is slow; the cause is found and fixed, its measurement waits for CI. Open: answer quality (needs a Claude API key). |
+| 10 | Eval v2 + performance | Reranking, graph expansion of the context, faithfulness, load tests, documented results | Post-MVP | **Done**; verified in CI, results in TESTING.md. The load test found a slow full-text query, fixed since (median 158 to 6 ms). Open: answer quality (needs a Claude API key). |
 | 11 | Hardening + deploy | Private repos (GitHub App), no stored GitHub tokens (instead of encrypting them), RLS, deployment, screenshots | Post-MVP | **Done**; verified in CI, including backup and restore. Not tried with a real GitHub App or on a public server. |
 
 Later ideas: webhooks for auto-sync, shared public-repo cache, more languages, code-quality

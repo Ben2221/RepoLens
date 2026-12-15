@@ -75,7 +75,7 @@ Integration tests are **skipped with a visible reason** (in the `-ra` summary) w
 | Phase 10, local | 366 backend unit tests, ruff, mypy; 29 frontend unit and 18 mocked browser tests. The local embedding model and the reranker were run once for real. New SQL was only parsed with Postgres's grammar, not run |
 | Phase 10, CI | All jobs green (run 49509236451, commit `78e31e3`): 366 unit, 114 integration, 29 frontend unit, 18 mocked browser tests, 2 against the running stack; no drift. Benchmark run 49509236526, load run 49509236556: results below |
 | Phase 11, local | 384 backend unit tests, ruff, mypy; 29 frontend unit and 20 mocked browser tests. Migration and full-text SQL only parsed with Postgres's grammar |
-| Phase 11, CI | All five jobs green (run 49515885691, commit `e800f9b`): 384 unit, 126 integration, 29 frontend unit, 20 mocked browser tests, 2 against the running stack, and the production setup with backup, data loss and restore; no drift. Search quality unchanged (run 49515885367). The second fix of the slow full-text query is **not yet measured** |
+| Phase 11, CI | All five jobs green (run 49515885691, commit `e800f9b`): 384 unit, 126 integration, 29 frontend unit, 20 mocked browser tests, 2 against the running stack, and the production setup with backup, data loss and restore; no drift. Search quality unchanged (run 49515885367). All workflows green again after the fix of the slow full-text query (CI run 49518554133, commit `5b423cc`) |
 | GitHub App | Tested against mocked HTTP and a fake; **never against GitHub itself** |
 | Answer quality | **Not measured**: `answers.yml` needs an Anthropic API key |
 | Phase 7, local | Backend: 319 unit tests, ruff, mypy. Frontend: 23 unit tests, 15 mocked browser tests (Chrome), types, lint, build. All mocked browser tests that existed then (14) also passed once under the production Content-Security-Policy |
@@ -369,9 +369,17 @@ alone and 630.5 / 1,506.3 ms with 50 copies.
 3,607. For each of them it counted all chunks of the version again: 3,607 times 0.6 ms, 2.2 of 2.25 seconds. Finding and
 scoring the matches took about 10 ms.
 
-**The fix** marks the counts as `MATERIALIZED`, so they are computed once. A test checks the plan for it. From the plan
-we expect roughly 10 ms alone, and 60 to 70 ms for such a query next to 50 copies, because the index returns everybody's
-matches (94,300 rows) before the version is applied. **Not measured yet.**
+**The fix** marks the counts as `MATERIALIZED`, so they are computed once. A test checks the plan for it. Run
+49518554009, commit `5b423cc`:
+
+| chunks in the database | fulltext p50 / p95 ms | hybrid p50 / p95 ms | search, 1 / 4 / 16 clients (requests/s) | p95 at 16 clients |
+|---|---|---|---|---|
+| 2,106 (alone) | 5.9 / 9.1 | 6.6 / 9.8 | 88.8 / 163.1 / 165.4 | 120 ms |
+| 107,356 (50 copies) | 24.2 / 43.6 | 28.0 / 46.4 | 67.7 / 134.8 / 143.8 | 151 ms |
+
+No request failed, and the search quality is the same as before (run 49518554158). What still grows with other people's
+data is the full-text index scan: it returns everybody's matches (94,300 rows for the slowest query, 79 ms in
+total) before the version is applied. With far more tenants, this is the next thing to change.
 
 **Row-level security** came with the same run. With one client and no copies, symbol search went from 212.9 to 196.2
 requests per second (p50 4.6 to 5.0 ms) and impact from 179.3 to 161.7 (5.5 to 6.2 ms). That fits one more short
