@@ -7,7 +7,13 @@ Flow for ``mode=hybrid``::
       |-- full-text retriever        (SQL)
       |-- symbol retriever           (SQL, only if the query has identifiers)
       '-- await embedding -> vector retriever (SQL)
-    -> RRF fusion -> top `limit` -> load chunk rows
+    -> windows of one big function count as one result (collapse_groups)
+    -> RRF fusion -> exact definitions of query identifiers first (pin_first)
+    -> top `limit` -> load chunk rows
+
+The two steps around RRF came from the first benchmark run (TESTING.md):
+votes split across windows of one function, and an exact definition match
+(one vote) lost to example code found at middling ranks by every retriever.
 
 One AsyncSession cannot run two statements at once, so the SQL retrievers run
 one after another; the embedding call overlaps with them instead.
@@ -40,7 +46,7 @@ from app.modules.chunking.models import CodeChunk
 from app.modules.embeddings.models import EmbeddingModel
 from app.modules.embeddings.providers import EmbeddingProvider, EmbeddingProviderError
 from app.modules.repositories.models import File
-from app.modules.retrieval.fusion import rrf
+from app.modules.retrieval.fusion import Fused, collapse_groups, pin_first, rrf
 from app.modules.retrieval.query import analyze_query
 from app.modules.retrieval.retrievers import (
     Hit,
@@ -62,6 +68,7 @@ class SearchMode(enum.StrEnum):
 
 
 RETRIEVERS = ("vector", "fulltext", "symbol")
+MAX_PINNED = 3
 
 
 @dataclass(slots=True)
@@ -80,6 +87,7 @@ class SearchItem:
     score: float
     ranks: dict[str, int]
     scores: dict[str, float]
+    exact_symbol: bool = False
 
 
 @dataclass(slots=True)
@@ -189,12 +197,26 @@ class HybridSearcher:
                 code="vector_search_unavailable",
             )
 
-        fused = rrf(
+        ids = {h.chunk_id for hits in rankings.values() for h in hits}
+        collapsed, representative = collapse_groups(
             {name: [h.chunk_id for h in hits] for name, hits in rankings.items()},
-            k=self._settings.search_rrf_k,
+            await self._window_groups(ids),
+        )
+        raw: dict[str, dict[int, float]] = {}
+        for name, hits in rankings.items():
+            per: dict[int, float] = raw.setdefault(name, {})
+            for h in hits:
+                rep = representative.get(h.chunk_id, h.chunk_id)
+                per[rep] = max(per.get(rep, h.score), h.score)
+        exact = [
+            representative.get(h.chunk_id, h.chunk_id)
+            for h in rankings.get("symbol", [])
+            if h.exact
+        ]
+        fused = pin_first(
+            rrf(collapsed, k=self._settings.search_rrf_k), exact, max_pinned=MAX_PINNED
         )[:limit]
-        raw = {name: {h.chunk_id: h.score for h in hits} for name, hits in rankings.items()}
-        items = await self._load(fused, raw)
+        items = await self._load(fused, raw, set(exact))
         return SearchOutcome(
             items=items,
             retrievers=reports,
@@ -222,7 +244,23 @@ class HybridSearcher:
         )
         return None if model_id is None else ModelRef(model_id, spec.dimensions)
 
-    async def _load(self, fused: list[Any], raw: dict[str, dict[int, float]]) -> list[SearchItem]:
+    async def _window_groups(self, chunk_ids: set[int]) -> dict[int, int]:
+        """chunk id -> symbol id, for chunks that are one window of a split
+        function (``extra.parts`` set by the chunker)."""
+        if not chunk_ids:
+            return {}
+        rows = await self._session.execute(
+            select(CodeChunk.id, CodeChunk.symbol_id).where(
+                CodeChunk.id.in_(chunk_ids),
+                CodeChunk.symbol_id.is_not(None),
+                CodeChunk.extra["parts"].astext.is_not(None),
+            )
+        )
+        return {chunk_id: symbol_id for chunk_id, symbol_id in rows if symbol_id is not None}
+
+    async def _load(
+        self, fused: list[Fused], raw: dict[str, dict[int, float]], exact: set[int]
+    ) -> list[SearchItem]:
         if not fused:
             return []
         rows = await self._session.execute(
@@ -237,5 +275,9 @@ class HybridSearcher:
                 continue
             chunk, path, language = by_id[f.chunk_id]
             scores = {name: raw[name][f.chunk_id] for name in f.ranks}
-            items.append(SearchItem(chunk, path, language, f.score, dict(f.ranks), scores))
+            items.append(
+                SearchItem(
+                    chunk, path, language, f.score, dict(f.ranks), scores, f.chunk_id in exact
+                )
+            )
         return items

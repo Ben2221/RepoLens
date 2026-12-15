@@ -249,6 +249,23 @@ Format: context, decision, alternatives, consequences. Status is Accepted unless
 * **Consequences:** One repository and 36 queries: useful for comparing modes and catching
   regressions, not for claims about code search in general. Real-model numbers need an API key.
 
+## ADR-030: Collapse split functions and pin exact definitions around RRF
+
+* **Context:** The first benchmark run (TESTING.md, run 1) had hybrid search below full-text and
+  symbol search on identifier queries (MRR@10 0.724 vs 0.806 and 1.000), with two definitions
+  ranked 1st by two retrievers missing from hybrid's top 10.
+* **Decision:** (1) Before fusion, all windows of one split function are replaced by their
+  best-ranked window, so retrievers that pick different windows still agree. (2) After fusion,
+  chunks holding an *exact* definition of a query identifier (same name, or qualified match for
+  dotted identifiers) move to the front, at most 3, in fused order.
+* **Why not tune weights instead:** a higher symbol weight also boosts fuzzy matches; an exact
+  identifier in the query is explicit intent ("go to definition"), so it is applied as a rule and
+  flagged in the response (`exact_symbol`), not hidden in a score.
+* **Consequences:** Queries that name a symbol get its definition first, even when example code
+  mentions it more often; the next lines show the fused order. Re-measured on the same benchmark
+  (results in TESTING.md, including regressions). With 36 queries this is a guard against obvious
+  failures, not proof of a general improvement.
+
 ## ADR-010: Tarball download instead of git clone (Phase 2, accepted in planning)
 
 * **Decision:** Stream the GitHub tarball with size caps; compute git blob SHAs locally.

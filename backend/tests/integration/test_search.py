@@ -65,6 +65,15 @@ export function getUserById(id: string) {
 }
 """,
     "README.md": b"# Demo\n\nA demo project.\n\n## Install\n\nRun pip install demo.\n",
+    # Far over the 512-token chunk budget: stored as several windows.
+    "app/orders.py": (
+        "def process_order(order):\n"
+        + "".join(
+            f"    subtotal_{i} = order.lines[{i}].unit_price * order.lines[{i}].quantity\n"
+            for i in range(120)
+        )
+        + "    return print_shipping_label(order)\n"
+    ).encode(),
 }
 
 
@@ -303,3 +312,29 @@ def test_generated_tsvector_splits_identifiers(
         assert s.scalar(text("SELECT repolens_code_text('getUserById HTTPServer')")) == (
             "get User By Id HTTP Server"
         )
+
+
+async def test_windows_of_a_big_function_collapse_into_one_result(
+    db_client: httpx.AsyncClient, ctx: dict[str, Any]
+) -> None:
+    result = await search(db_client, ctx, query="process_order shipping label", limit=20)
+    windows = [
+        i for i in result["items"] if i["header"].endswith("Symbol: process_order (function)")
+    ]
+    assert len(windows) == 1  # several windows matched; one result represents them
+    assert windows[0]["metadata"]["parts"] >= 3
+    assert result["items"][0] is windows[0]
+    assert windows[0]["exact_symbol"] is True
+
+
+async def test_exact_definitions_are_listed_first(
+    db_client: httpx.AsyncClient, ctx: dict[str, Any]
+) -> None:
+    result = await search(db_client, ctx, query="how does APIRouter.add_api_route store routes")
+    assert result["identifiers"] == ["APIRouter.add_api_route"]
+    first = result["items"][0]
+    assert first["exact_symbol"] is True
+    assert "def add_api_route" in first["content"]
+    assert not any(i["exact_symbol"] for i in result["items"][1:])
+    plain = await search(db_client, ctx, query="how are passwords hashed")
+    assert not any(i["exact_symbol"] for i in plain["items"])

@@ -161,12 +161,15 @@ Response (values illustrative):
             "kind": "class", "start_line": 230, "end_line": 290, "symbol_id": 17,
             "header": "...", "content": "...", "metadata": {},
             "score": 0.0325, "ranks": {"vector": 2, "fulltext": 1},
-            "scores": {"vector": 0.61, "fulltext": 0.12}}]}
+            "scores": {"vector": 0.61, "fulltext": 0.12}, "exact_symbol": false}]}
 ```
 
 * `score` is the RRF score: comparable within one response only. `ranks`/`scores` show which
   retriever found the chunk and its raw score (cosine similarity, `ts_rank_cd`, trigram
   similarity + 1 for a qualified-name match).
+* `exact_symbol`: the chunk holds an exact definition of an identifier in the query (qualified
+  match for dotted identifiers); up to 3 such hits are listed first. A function split into
+  several windows appears once (its best-ranked window; `metadata.part`/`parts` say which).
 * Retriever `status`: `ok`, `skipped` (not requested, or no identifiers for `symbol`),
   `unavailable` (no vectors for the configured model), `error` (provider failure; detail = code).
 * POST, not GET: the body carries filters. The request changes nothing.

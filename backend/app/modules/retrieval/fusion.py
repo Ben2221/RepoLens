@@ -49,3 +49,51 @@ def rrf(
             item.score += weight / (k + position)
             item.ranks[name] = position
     return sorted(fused.values(), key=lambda f: (-f.score, min(f.ranks.values()), f.chunk_id))
+
+
+def collapse_groups(
+    rankings: Mapping[str, Sequence[int]], group_of: Mapping[int, int]
+) -> tuple[dict[str, list[int]], dict[int, int]]:
+    """Make chunks of one group (the windows of one big function) count as one
+    result before fusion.
+
+    Without this, two retrievers that rank *different* windows of the same
+    function first cast two separate single votes, and a chunk found at
+    mediocre ranks by all three retrievers outscores both. Each group is
+    represented by its best-ranked chunk (lowest rank in any list; ties ->
+    lower chunk id); later windows of the group are dropped from each list.
+
+    Returns the rewritten rankings and ``chunk id -> representative``.
+    """
+    best: dict[int, tuple[int, int]] = {}  # group -> (best rank, chunk id)
+    for ranking in rankings.values():
+        for position, chunk_id in enumerate(ranking, start=1):
+            group = group_of.get(chunk_id)
+            if group is None:
+                continue
+            if group not in best or (position, chunk_id) < best[group]:
+                best[group] = (position, chunk_id)
+    representative = {
+        chunk_id: best[group][1] for chunk_id, group in group_of.items() if group in best
+    }
+    collapsed: dict[str, list[int]] = {}
+    for name, ranking in rankings.items():
+        seen: set[int] = set()
+        out: list[int] = []
+        for chunk_id in ranking:
+            rep = representative.get(chunk_id, chunk_id)
+            if rep not in seen:
+                seen.add(rep)
+                out.append(rep)
+        collapsed[name] = out
+    return collapsed, representative
+
+
+def pin_first(fused: Sequence[Fused], pinned: Sequence[int], *, max_pinned: int) -> list[Fused]:
+    """Move up to ``max_pinned`` pinned chunks (exact definitions of a query
+    identifier) to the front, keeping their fused order; the rest follow in
+    fused order. A pinned id absent from ``fused`` is ignored."""
+    wanted = set(pinned)
+    front = [f for f in fused if f.chunk_id in wanted][:max_pinned]
+    moved = {f.chunk_id for f in front}
+    return front + [f for f in fused if f.chunk_id not in moved]

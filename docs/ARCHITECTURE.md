@@ -166,7 +166,9 @@ POST /repositories/{id}/search  -> ownership + version check (RepositoryService)
   |-- symbol:     code_symbols.name % identifier (trigram), mapped to the chunk holding it
   |               (only when the query has identifiers)                             (GIN trgm)
   '-- vector:     embedding::vector(D) <=> query, model_id literal, iterative scan  (HNSW)
-  -> Reciprocal Rank Fusion (k = 60) over the three rankings -> top `limit` -> load chunks
+  -> windows of one split function count as one result (best-ranked window represents it)
+  -> Reciprocal Rank Fusion (k = 60) over the three rankings
+  -> exact definitions of query identifiers first (at most 3) -> top `limit` -> load chunks
 ```
 
 * **Module:** `app/modules/retrieval/`: `query.py` (identifier detection), `retrievers.py` (the
@@ -178,6 +180,8 @@ POST /repositories/{id}/search  -> ownership + version check (RepositoryService)
   partial identifier. RRF needs no score calibration (ADR-011).
 * **Identifier splitting** is done in SQL (`repolens_code_text`) for both the stored `tsvector`
   and the query, so `getUserById`, `get_user_by_id` and "get user by id" meet (ADR-027).
+* **Grouping and pinning** around RRF were added after the first benchmark run showed hybrid
+  losing exact identifier matches to example code (ADR-030, TESTING.md).
 * **Degradation:** if the embedding provider fails, or the configured model has no vectors for the
   data, hybrid search answers from the other two and the response says so
   (`retrievers.vector.status`); `mode=vector` returns 503.

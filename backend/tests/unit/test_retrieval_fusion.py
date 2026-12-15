@@ -6,7 +6,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from app.modules.retrieval.fusion import rrf
+from app.modules.retrieval.fusion import collapse_groups, pin_first, rrf
 
 rankings_st = st.dictionaries(
     keys=st.sampled_from(["vector", "fulltext", "symbol"]),
@@ -81,3 +81,55 @@ def test_independent_of_retriever_order(rankings: dict[str, list[int]]) -> None:
 @given(st.lists(st.integers(1, 50), min_size=1, max_size=20, unique=True))
 def test_single_retriever_order_is_preserved(ranking: list[int]) -> None:
     assert [f.chunk_id for f in rrf({"only": ranking})] == ranking
+
+
+# --- collapse_groups / pin_first ------------------------------------------------------
+
+
+def test_windows_of_one_function_share_one_vote() -> None:
+    # Chunks 11, 12, 13 are windows of symbol 7. Full-text ranks window 12 first,
+    # symbol search ranks window 11 first: before collapsing they split the vote.
+    # Chunk 99 is found at ranks 2 and 1 by two retrievers.
+    rankings = {"fulltext": [12, 99, 13], "symbol": [11, 98], "vector": [99, 50]}
+    group_of = {11: 7, 12: 7, 13: 7}
+    assert rrf(rankings)[0].chunk_id == 99  # the failure mode: 1/61 + 1/61 split
+    collapsed, rep = collapse_groups(rankings, group_of)
+    assert rep == {11: 11, 12: 11, 13: 11}  # tie on rank 1 -> lower chunk id
+    assert collapsed == {"fulltext": [11, 99], "symbol": [11, 98], "vector": [99, 50]}
+    assert rrf(collapsed)[0].chunk_id == 11  # 2/61 > 1/62 + 1/61
+
+
+def test_representative_is_best_ranked_window() -> None:
+    collapsed, rep = collapse_groups({"a": [5, 21], "b": [22]}, {21: 1, 22: 1, 23: 1})
+    assert rep[23] == 22  # rank 1 in "b" beats rank 2 in "a"
+    assert collapsed == {"a": [5, 22], "b": [22]}
+
+
+@given(
+    rankings_st,
+    st.dictionaries(st.integers(1, 40), st.integers(1, 5), max_size=20),
+)
+def test_collapse_keeps_one_chunk_per_group(
+    rankings: dict[str, list[int]], group_of: dict[int, int]
+) -> None:
+    collapsed, rep = collapse_groups(rankings, group_of)
+    for name, ranking in collapsed.items():
+        assert len(ranking) == len(set(ranking))
+        groups = [group_of[c] for c in ranking if c in group_of]
+        assert len(groups) == len(set(groups))
+        # Every original chunk is represented, order of first appearance kept.
+        expected: list[int] = []
+        for c in rankings[name]:
+            r = rep.get(c, c)
+            if r not in expected:
+                expected.append(r)
+        assert ranking == expected
+
+
+def test_pin_first() -> None:
+    fused = rrf({"a": [1, 2, 3, 4, 5]})
+    order = [f.chunk_id for f in pin_first(fused, [4, 2, 99], max_pinned=3)]
+    assert order == [2, 4, 1, 3, 5]  # pinned keep fused order; unknown id ignored
+    order = [f.chunk_id for f in pin_first(fused, [5, 4, 3], max_pinned=2)]
+    assert order == [3, 4, 1, 2, 5]
+    assert [f.chunk_id for f in pin_first(fused, [], max_pinned=3)] == [1, 2, 3, 4, 5]

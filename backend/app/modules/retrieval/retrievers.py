@@ -38,6 +38,9 @@ class SearchFilters:
 class Hit:
     chunk_id: int
     score: float  # retriever-specific; higher is better
+    # symbol retriever only: the chunk holds an exact definition of a query
+    # identifier (qualified match for dotted identifiers, else same name).
+    exact: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +174,7 @@ _SYMBOL_SQL = """
 WITH s AS (
   SELECT cs.id, cs.file_id, cs.start_line,
          similarity(cs.name, :name) AS sim,
+         lower(cs.name) = lower(:name) AS name_exact,
          (:qualified_wanted AND (cs.qualified_name = :qualified
               OR cs.qualified_name LIKE :qualified_suffix ESCAPE '\\')) AS qualified_match
   FROM code_symbols cs
@@ -180,7 +184,8 @@ WITH s AS (
   ORDER BY qualified_match DESC, sim DESC, length(cs.name), cs.id
   LIMIT :limit
 )
-SELECT DISTINCT ON (s.id) s.id AS symbol_id, s.sim, s.qualified_match, c.id AS chunk_id
+SELECT DISTINCT ON (s.id) s.id AS symbol_id, s.sim, s.qualified_match, s.name_exact,
+       c.id AS chunk_id
 FROM s
 JOIN code_chunks c
   ON c.file_id = s.file_id AND c.start_line <= s.start_line AND c.end_line >= s.start_line
@@ -214,10 +219,12 @@ async def symbol_search(
         {"t": str(similarity_threshold)},
     )
     best: dict[int, float] = {}
+    exact: set[int] = set()
     for ident in identifiers:
+        dotted = "." in ident.qualified
         params: dict[str, Any] = {
             "name": ident.name,
-            "qualified_wanted": "." in ident.qualified,
+            "qualified_wanted": dotted,
             "qualified": ident.qualified,
             "qualified_suffix": "%." + escape_like(ident.qualified),
             "version_id": version_id,
@@ -228,5 +235,7 @@ async def symbol_search(
             score = float(row.sim) + (1.0 if row.qualified_match else 0.0)
             if score > best.get(row.chunk_id, -1.0):
                 best[row.chunk_id] = score
+            if row.qualified_match if dotted else row.name_exact:
+                exact.add(row.chunk_id)
     ranked = sorted(best.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
-    return [Hit(chunk_id, score) for chunk_id, score in ranked]
+    return [Hit(chunk_id, score, chunk_id in exact) for chunk_id, score in ranked]

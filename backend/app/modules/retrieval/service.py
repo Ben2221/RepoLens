@@ -69,6 +69,7 @@ class RetrievalService:
                     score=item.score,
                     ranks=item.ranks,
                     scores=item.scores,
+                    exact_symbol=item.exact_symbol,
                 )
                 for item in outcome.items
             ],

@@ -46,6 +46,9 @@ class SearchHit(BaseModel):
     score: float = Field(description="RRF score (comparable within one response only)")
     ranks: dict[str, int] = Field(description="1-based rank in each retriever that found it")
     scores: dict[str, float] = Field(description="Raw retriever scores, for debugging")
+    exact_symbol: bool = Field(
+        description="Exact definition of an identifier in the query; such hits are listed first"
+    )
 
 
 class SearchResponse(BaseModel):
